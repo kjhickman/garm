@@ -72,6 +72,16 @@ pub layer StoppedClock: std.sys.Clock needs { Script } {
     fn sleep(d: std.time.Duration) { Script.note("slept ${d.ns / 1_000_000} ms") }
 }
 
+/// A terminal that notes among the requests when it stops and starts showing what's typed.
+pub layer Terminal: std.sys.Tty needs { Script } {
+    fn winsize(_fd: std.os.Fd) -> std.sys.Winsize fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn raw_mode(_fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } {
+        Script.note("echo off")
+        std.sys.TtyMode { words: [0; 9] }
+    }
+    fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } { Script.note("echo on") }
+}
+
 priv fn range_answer(path: str, most: u64) -> Response {
     let dates = dates_in(path)
     let (first, last) = (std.time.days_from_civil(dates[0]), std.time.days_from_civil(dates[1]))
@@ -105,7 +115,7 @@ pub struct Ran {
 /// Runs `args` for a new user, against a Garmin that gives `answers` in order and then, with
 /// `most_days`, answers ranges.
 pub fn ran_against(args: Vec<str>, answers: Vec<(u64, str)>, most_days: Option<u64>) -> Ran fails { std.Malformed } {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         Script.answer(200, token(2_000_000_000))

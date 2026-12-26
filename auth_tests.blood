@@ -12,7 +12,7 @@ priv fn set_scene() needs { std.sys.Clock.TestControl, std.sys.Env.TestControl }
 }
 
 test "the key is traded for a token, which is reused by later runs" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         let t = token(NOW + 86_400)
         Script.answer(200, t)
@@ -27,7 +27,7 @@ test "the key is traded for a token, which is reused by later runs" {
 }
 
 test "a saved token is reused until five minutes before it expires" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         let (old, new) = (token(NOW + 1000), token(NOW + 86_400))
         Script.answer(200, old)
@@ -48,7 +48,7 @@ test "a saved token is reused until five minutes before it expires" {
 }
 
 test "a token saved for another key isn't used" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         Script.answer(200, token(NOW + 86_400))
         Script.answer(200, "1")
@@ -66,7 +66,7 @@ test "a damaged cache is ignored and replaced" {
     let far = NOW + 86_400
     let fingerprint = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(KEY)))
     for damaged in ["", "not json", "{}", "{\"token\":\"a\\nb\",\"expires_at\":$far,\"key_sha256\":\"$fingerprint\"}"] {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
             set_scene()
             std.sys.Fs.make_dir_all("/home/me/.cache/garmin")?
             std.sys.write_text("/home/me/.cache/garmin/token.json", damaged)?
@@ -81,7 +81,7 @@ test "a damaged cache is ignored and replaced" {
 }
 
 test "a saved token Garmin turns down is replaced once" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         let (old, new) = (token(NOW + 80_000), token(NOW + 86_400))
         Script.answer(200, old)
@@ -105,7 +105,7 @@ test "a saved token Garmin turns down is replaced once" {
 }
 
 test "a new token Garmin turns down isn't retried" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         Script.answer(200, token(NOW + 86_400))
         Script.answer(401, "")
@@ -116,7 +116,7 @@ test "a new token Garmin turns down isn't retried" {
 }
 
 test "a key Garmin turns down points to where keys are made" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         Script.answer(401, "")
         assert run(["heart-rate-zones"]) == 1
@@ -128,7 +128,7 @@ test "a key Garmin turns down points to where keys are made" {
 test "no message repeats the key or the token, even when Garmin does" {
     let statuses: Vec<(u64, u64)> = [(400, 200), (401, 200), (200, 401), (200, 429), (200, 500)]
     for (exchange_status, data_status) in statuses {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
             set_scene()
             let t = token(NOW + 86_400)
             Script.answer(exchange_status, if exchange_status == 200 { t.clone() } else { "bad key $KEY" })
@@ -142,7 +142,7 @@ test "no message repeats the key or the token, even when Garmin does" {
 }
 
 test "a cache that can't be written is only a warning" {
-    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         Script.answer(200, token(NOW + 86_400))
         Script.answer(200, "1")
@@ -153,7 +153,7 @@ test "a cache that can't be written is only a warning" {
 }
 
 test "a run trades the key once, even when it can't save the token" {
-    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         Script.answer(200, token(NOW + 86_400))
         Script.answer(400, "{}")
@@ -168,7 +168,7 @@ test "a run trades the key once, even when it can't save the token" {
 }
 
 test "a saved token turned down partway through a range is replaced once" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
         set_scene()
         let (old, new) = (token(NOW + 80_000), token(NOW + 86_400))
         let steps = "GET /usersummary-service/stats/steps/daily"
@@ -211,7 +211,7 @@ test "only the user can read the saved token" {
         let home = std.r#test.TempDir.with_prefix("garmin")?
         defer std.r#test.TempDir.close_quiet(move home)
         let root = home.path()
-        provide { Transport.Scripted, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        provide { Transport.Scripted, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
             set_scene()
             std.sys.Env.Test.set("XDG_CACHE_HOME", "$root/cache")
             Script.answer(200, token(NOW + 86_400))

@@ -1,4 +1,4 @@
-/// The API key: where it's kept between runs, and how it's found.
+/// The API key: how it's given, kept between runs and found again.
 namespace garmin
 
 pub const KEY_NAME: str = "GARMIN_API_KEY"
@@ -13,8 +13,8 @@ pub struct Key {
 @derive(Copy)
 pub enum KeySource {
     Environment
-    /// The key file.
-    Saved
+    /// `garmin login`, now or in an earlier run.
+    Login
 }
 
 /// The key from the environment, or else from the key file.
@@ -23,9 +23,33 @@ pub fn find_key() -> Key needs { std.sys.Env, std.sys.Fs } fails { Failure, std.
         return Key { secret: std.Redacted.new(key.clone()), source: .Environment }
     }
     let .Some(secret) = saved_key()? else {
-        fail Failure { message: "no API key. Create one at $KEY_PAGE and set $KEY_NAME" }
+        fail Failure { message: "no API key. Run `garmin login` to save one, or set $KEY_NAME" }
     }
-    Key { secret, source: .Saved }
+    Key { secret, source: .Login }
+}
+
+/// Saves the key typed or piped in, once Garmin has traded it for a token. A key Garmin refuses
+/// changes nothing.
+pub fn log_in() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } fails { Failure, std.sys.IoError } {
+    let .Some(path) = key_path() else {
+        fail Failure { message: "no HOME or XDG_CONFIG_HOME, so there's nowhere to save a key" }
+    }
+    let key = Key { secret: given_key()?, source: .Login }
+    let _ = new_token(key)?
+    try {
+        make_private_dir(std.path.parent(path) ?? ".")?
+        publish(path, std.bytes.of_str("${key.secret.expose()}\n"), 0o600, true)?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail Failure { message: "the key wasn't saved: $at: ${kind.message()}" }
+    }
+    std.sys.Stdio.eprintln("garmin: logged in. The key is saved in $path")
+    note_override()
+}
+
+priv fn note_override() needs { std.sys.Env, std.sys.Stdio } {
+    if std.sys.Env.var_non_empty(KEY_NAME) is .Some(_) {
+        std.sys.Stdio.eprintln("garmin: $KEY_NAME is set, and it overrides any saved key")
+    }
 }
 
 /// The key file. Garmin's own Python client keeps its key in the same place, so the two share it.
@@ -40,18 +64,46 @@ priv fn saved_key() -> Option<std.Redacted<str>> needs { std.sys.Env, std.sys.Fs
         std.sys.IoError { kind, .. } if kind is .NotFound => return .None
         _ => ?
     }
+    key_in(bytes, "$path doesn't hold an API key. Run `garmin login` to replace it")?
+}
+
+/// Far longer than any key, and short enough to read whatever is piped in by mistake.
+priv const MOST_KEY_BYTES: u64 = 4096
+
+/// The key typed at a prompt that doesn't show it, or else piped in.
+priv fn given_key() -> std.Redacted<str> needs { std.sys.Stdio, std.sys.Tty } fails { Failure, std.sys.IoError } {
+    let bytes = try {
+        if std.sys.Stdio.is_tty(0) {
+            std.sys.Stdio.eprintln("Create an API key at $KEY_PAGE")
+            std.sys.Tty.prompt_no_echo("Paste it here (it won't be shown): ", MOST_KEY_BYTES)?
+        } else {
+            std.sys.Stdio.read_all_bytes(MOST_KEY_BYTES)?
+        }
+    } catch {
+        std.sys.IoError { kind, .. } if kind is .Invalid => fail Failure { message: "that's too long to be an API key" }
+        std.sys.IoError { kind, .. } if kind is .UnexpectedEof || kind.is_interrupted() => std.bytes.Bytes.new()
+        _ => ?
+    }
+    let .Some(key) = key_in(bytes, "that isn't an API key. It has a space, a line break or another character that keys don't use")? else {
+        fail Failure { message: "no key was given, so nothing changed" }
+    }
+    key
+}
+
+/// The key in `bytes`, or `.None` if they're blank. Fails with `complaint` if they can't be a key.
+priv fn key_in(bytes: [u8], complaint: str) -> Option<std.Redacted<str>> fails { Failure } {
     let key = std.text.from_utf8_lossy(bytes).trim()
     if key.is_empty() {
         return .None
     }
     if !is_visible_ascii(key) {
-        fail Failure { message: "$path doesn't hold an API key" }
+        fail Failure { message: complaint.clone() }
     }
     .Some(std.Redacted.new(key))
 }
 
-/// Whether `text` has only characters a key or a token can have: no spaces, no line breaks, no
-/// control characters.
+/// Whether `text` has no spaces, line breaks, control characters or anything beyond ASCII, none of
+/// which a key or a token can have.
 priv fn is_visible_ascii(text: str) -> bool {
     std.bytes.of_str(text).all({ b => b > ' ' && b < 127 })
 }

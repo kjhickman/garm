@@ -8,14 +8,14 @@ priv layer EveningInTokyo: std.sys.Clock {
     fn sleep(_d: std.time.Duration) {}
 }
 
-priv fn run_signed_in(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio } {
+priv fn run_signed_in(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
     std.sys.Env.Test.set("HOME", "/home/me")
     std.sys.Env.Test.set(KEY_NAME, KEY)
     run(args)
 }
 
 test "today is the day it is where the user is" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
         Script.answer(200, token(2_000_000_000))
         Script.answer(200, "{}")
         assert run_signed_in(["hrv"]) == 0
@@ -24,7 +24,7 @@ test "today is the day it is where the user is" {
 }
 
 test "an empty answer prints nothing" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
         Script.answer(200, token(2_000_000_000))
         Script.answer(204, "")
         assert run_signed_in(["hrv"]) == 0
@@ -36,7 +36,7 @@ test "an empty answer prints nothing" {
 test "an error answer goes to stderr with its status, path and body" {
     let errors: Vec<(u64, str)> = [(302, "302"), (404, "404"), (429, "rate limited"), (503, "503")]
     for (status, clue) in errors {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, std.sys.Stdio.Capture } {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
             Script.answer(200, token(2_000_000_000))
             Script.answer(status, "why it failed")
             assert run_signed_in(["get", "/a/b"]) == 1
@@ -49,7 +49,7 @@ test "an error answer goes to stderr with its status, path and body" {
 }
 
 priv fn help_for(args: Vec<str>) -> str fails { std.Malformed } {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
         assert run(args) == 0
         assert std.sys.Stdio.Capture.stderr_text()? == ""
         std.sys.Stdio.Capture.stdout_text()?
@@ -59,11 +59,12 @@ priv fn help_for(args: Vec<str>) -> str fails { std.Malformed } {
 test "no arguments prints the help, even without a key" {
     let help = help_for([])?
     assert help.contains("activity-download")
+    assert help.find("\n  login ")? < help.find("\n  daily-summary ")?
     assert help == help_for(["--help"])?
 }
 
 test "a usage error exits 2 without asking Garmin" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
         assert run_signed_in(["get", "//evil.example"]) == 2
         assert Script.sent().is_empty()
         assert std.sys.Stdio.Capture.stdout_text()? == ""
@@ -71,7 +72,7 @@ test "a usage error exits 2 without asking Garmin" {
 }
 
 test "a download is saved, and replaced only with --force" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
         Script.answer(200, token(2_000_000_000))
         Script.answer(200, "first zip\n")
         assert run_signed_in(["activity-download", "7"]) == 0
@@ -91,7 +92,7 @@ test "a download is saved, and replaced only with --force" {
 test "a failed download leaves no file" {
     let failures: Vec<(u64, str)> = [(404, "nope"), (200, "")]
     for (status, body) in failures {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, std.sys.Stdio.Capture } {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
             std.sys.Fs.make_dir_all("out")?
             Script.answer(200, token(2_000_000_000))
             Script.answer(status, body)

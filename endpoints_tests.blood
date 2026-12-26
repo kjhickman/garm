@@ -2,8 +2,15 @@ namespace garmin
 
 priv const TODAY: std.time.Date = std.time.Date { year: 2026, month: 3, day: 2 }
 
+priv fn job_of(args: Vec<str>) -> Job fails { cli.Usage } {
+    let .Read(job) = parse(args, TODAY)? else {
+        fail cli.refuse("not a command that reads")
+    }
+    job
+}
+
 priv fn path_of(args: Vec<str>) -> str fails { cli.Usage } {
-    parse(args, TODAY)?.query.path()
+    job_of(args)?.query.path()
 }
 
 test "each kind of endpoint asks for the right path" {
@@ -35,8 +42,8 @@ test "activity search sends only the filters given, percent-encoded" {
 }
 
 test "a download is named after the activity unless told otherwise" {
-    assert parse(["activity-download", "42"], TODAY)?.output is .Save { file: "activity-42.zip", overwrite: false }
-    assert parse(["activity-download", "42", "-o", "ride.zip", "--force"], TODAY)?.output is .Save { file: "ride.zip", overwrite: true }
+    assert job_of(["activity-download", "42"])?.output is .Save { file: "activity-42.zip", overwrite: false }
+    assert job_of(["activity-download", "42", "-o", "ride.zip", "--force"])?.output is .Save { file: "ride.zip", overwrite: true }
 }
 
 test "every row's placeholders are filled by its kind" {

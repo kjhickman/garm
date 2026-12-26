@@ -82,9 +82,9 @@ priv fn accept(move response: Response, path: str, secret: std.Redacted<str>, so
         401 => {
             let remedy = match source {
                 .Environment => "update $KEY_NAME"
-                .Saved => "save it in place of the old one"
+                .Login => "run `garmin login` again"
             }
-            "Garmin refused the API key (401 for $path). It may have expired or been revoked. Create one at $KEY_PAGE and $remedy"
+            "Garmin refused the API key (401 for $path). It may have expired or been revoked. Create a new one at $KEY_PAGE and $remedy"
         }
         429 => {
             let wait = if seconds_to_wait(response.body) is .Some(seconds) { counted(seconds, "second") } else { "a while" }

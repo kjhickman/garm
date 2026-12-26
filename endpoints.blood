@@ -188,25 +188,42 @@ pub enum Output {
     Save { file: str, overwrite: bool }
 }
 
-/// A command line, understood: what to GET and what to do with the answer.
+/// A command line, understood.
+pub enum Command {
+    LogIn
+    Read(Job)
+}
+
+/// What to GET and what to do with the answer.
 pub struct Job {
     pub query: Query
     pub output: Output
 }
 
 /// Reads `args`, filling in dates left out from `today`. No `args` at all asks for the help.
-pub fn parse(args: Vec<str>, today: std.time.Date) -> Job fails { cli.Usage } {
+pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage } {
     let rows = endpoints()
-    let m = cli.matches(spec(rows), if args.is_empty() { ["--help"] } else { args.clone() })?
+    let m = try { cli.matches(spec(rows), if args.is_empty() { ["--help"] } else { args.clone() })? } catch {
+        // The usual message would repeat the argument, and here that's probably the key.
+        cli.Usage { kind, .. } if kind is .Error(.UnexpectedArgument { .. }) && args[0] == "login" => {
+            fail cli.refuse("garmin: `garmin login` doesn't take the key as an argument, because your shell would keep it in its history. Run `garmin login` alone, then paste the key")
+        }
+        _ => ?
+    }
     let cmd = cli.chosen(m, cli.ROOT_CMD)
-    let .Some(i) = rows.find_index({ row => row.name == m.spec.command_name(cmd) }) else {
+    let name = m.spec.command_name(cmd)
+    if name == "login" {
+        return .LogIn
+    }
+    let .Some(i) = rows.find_index({ row => row.name == name }) else {
         fail cli.refuse("garmin: no command given")
     }
-    Job { query: query(rows[i], m, cmd, today)?, output: output(rows[i], m, cmd)? }
+    .Read(Job { query: query(rows[i], m, cmd, today)?, output: output(rows[i], m, cmd)? })
 }
 
 priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
     let s = cli.root("garmin", "Reads your own data from Garmin's Personal API and prints the JSON.")
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "login", "Save your API key, typed at a prompt or piped in")
     for row in rows {
         let cmd = cli.sub(mut s, cli.ROOT_CMD, row.name.clone(), row.help.clone())
         match row.params {

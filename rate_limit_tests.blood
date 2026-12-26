@@ -83,7 +83,7 @@ test "a rate limit partway through a range keeps the earlier days" {
 }
 
 test "a rate limit on the key exchange is waited out too" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         let t = token(2_000_000_000)
@@ -97,7 +97,7 @@ test "a rate limit on the key exchange is waited out too" {
 }
 
 test "a rate limited key exchange doesn't repeat the key" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         Script.answer(429, "{\"retryInSeconds\": 5, \"key\": \"$KEY\"}")
