@@ -1,5 +1,5 @@
 /// A Garmin that answers from a script and remembers what it was sent.
-namespace garmin
+namespace garm
 
 pub const KEY: str = "key-that-must-stay-secret"
 

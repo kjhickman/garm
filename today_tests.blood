@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 priv const SLEEP: str = "/sleep-service/sleep/dailySleep?date=2026-12-26"
 

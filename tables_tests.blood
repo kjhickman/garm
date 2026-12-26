@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 priv const MILES: str = "{\"id\":1,\"measurementSystem\":\"statute_us\"}"
 

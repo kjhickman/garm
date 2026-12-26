@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 /// Garmin's 429 body, saying to wait `seconds`.
 priv fn limited(seconds: str) -> (u64, str) {

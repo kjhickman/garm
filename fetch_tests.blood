@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 priv const METRIC: str = "{\"measurementSystem\":\"metric\"}"
 

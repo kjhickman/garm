@@ -1,5 +1,5 @@
-/// `garmin today`: one day on one screen, for a person to read.
-namespace garmin
+/// `garm today`: one day on one screen, for a person to read.
+namespace garm
 
 /// A value and the words around it, which are left out with it when Garmin has no value.
 priv struct Part {

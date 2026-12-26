@@ -1,5 +1,5 @@
 /// Garmin's answers as tables for a person to read.
-namespace garmin
+namespace garm
 
 /// What a column holds, in the unit Garmin sends. It decides how the column is written.
 @derive(Copy)
@@ -87,7 +87,7 @@ pub fn rows_in(answer: std.json.Value, table: Table, path: str) -> [std.json.Val
     if value_at(answer, table.rows) is .Some(found) && found is .List(items) && items.view_of().all({ row => row.is_object() }) {
         return items.view_of()
     }
-    fail Failure { message: "Garmin's answer for $path doesn't have the list it should. To see it, run `garmin get '$path'`" }
+    fail Failure { message: "Garmin's answer for $path doesn't have the list it should. To see it, run `garm get '$path'`" }
 }
 
 /// What `value` keeps under `field`, keys joined by dots. An empty `field` is `value` itself.

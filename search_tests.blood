@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 priv const SEARCH: str = "GET /activitylist-service/activities/search/activities"
 

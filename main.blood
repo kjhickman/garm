@@ -1,5 +1,5 @@
-/// `garmin`: your own Garmin data, from a terminal.
-namespace garmin
+/// `garm`: your own Garmin data, from a terminal.
+namespace garm
 
 /// The same as in `package.blood`, which a program can't read. A test compares the two.
 pub const VERSION: str = "0.1.0"
@@ -26,11 +26,11 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
         0
     } catch {
         Failure { message } => {
-            std.sys.Stdio.eprintln("garmin: $message")
+            std.sys.Stdio.eprintln("garm: $message")
             1
         }
         std.sys.IoError { path, kind } => {
-            std.sys.Stdio.eprintln("garmin: $path: ${kind.message()}")
+            std.sys.Stdio.eprintln("garm: $path: ${kind.message()}")
             1
         }
         usage => cli.report(usage)
@@ -46,7 +46,7 @@ priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.F
     }
 }
 
-priv const NO_ROWS: str = "garmin: Garmin has nothing to show for this"
+priv const NO_ROWS: str = "garm: Garmin has nothing to show for this"
 
 priv fn print_table(job: Job, table: Table) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
@@ -82,5 +82,5 @@ priv fn save(job: Job, file: str, overwrite: bool) needs { Transport, std.sys.Cl
         std.sys.IoError { kind, .. } if kind is .Exists => fail taken
         _ => ?
     }
-    std.sys.Stdio.eprintln("garmin: saved $file (${body.len()} bytes)")
+    std.sys.Stdio.eprintln("garm: saved $file (${body.len()} bytes)")
 }

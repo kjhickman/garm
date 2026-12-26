@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 priv const KEY_FILE: str = "/home/me/.config/garmin/connect-personal-api-key"
 
@@ -61,7 +61,7 @@ test "without a key nothing is sent, and the message says how to log in" {
             assert Script.sent().is_empty()
             assert std.sys.Stdio.Capture.stdout_text()? == ""
             let said = std.sys.Stdio.Capture.stderr_text()?
-            assert said.contains("`garmin login`") && said.contains(KEY_NAME) && !said.contains(".env")
+            assert said.contains("`garm login`") && said.contains(KEY_NAME) && !said.contains(".env")
         }
     }
 }
@@ -103,7 +103,7 @@ test "what to do about a refused key depends on where it came from" {
                 assert run(["heart-rate-zones"]) == 1
                 let said = std.sys.Stdio.Capture.stderr_text()?
                 assert said.contains("expired") && said.contains(KEY_PAGE)
-                assert said.contains(KEY_NAME) == !from_file && said.contains("`garmin login` again") == from_file
+                assert said.contains(KEY_NAME) == !from_file && said.contains("`garm login` again") == from_file
             }
         }
     }
@@ -225,7 +225,7 @@ test "a key Garmin refuses leaves an earlier login as it was" {
             let said = std.sys.Stdio.Capture.stderr_text()?
             assert !said.contains(KEY) && !said.contains("logged in")
             if status == 401 {
-                assert said.contains("expired") && said.contains(KEY_PAGE) && said.contains("`garmin login` again")
+                assert said.contains("expired") && said.contains(KEY_PAGE) && said.contains("`garm login` again")
             }
 
             assert std.sys.Fs.read_text(KEY_FILE)? == "old-key\n"
@@ -299,7 +299,7 @@ test "a login that can't be saved fails" {
 
 test "only the user can read the saved key, and a directory that's already there keeps its mode" {
     provide { std.sys.Fs = std.sys.SystemFs, std.sys.Env = std.sys.SystemEnv } {
-        let home = std.r#test.TempDir.with_prefix("garmin")?
+        let home = std.r#test.TempDir.with_prefix("garm")?
         defer std.r#test.TempDir.close_quiet(move home)
         let root = home.path()
         std.sys.Fs.create_dir_mode("$root/old", 0o755)?
@@ -344,7 +344,7 @@ test "logout deletes the key and the token, and can be repeated" {
 
         assert run(["heart-rate-zones"]) == 1
         assert Script.sent() == [EXCHANGE]
-        assert std.sys.Stdio.Capture.stderr_text()?.contains("`garmin login`")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("`garm login`")
     }
 }
 
@@ -425,7 +425,7 @@ test "status checks the key itself, even with a saved token" {
         assert Script.sent() == [EXCHANGE, EXCHANGE]
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         let said = std.sys.Stdio.Capture.stderr_text()?
-        assert said.contains("refused the API key") && said.contains("`garmin login` again") && !said.contains(KEY)
+        assert said.contains("refused the API key") && said.contains("`garm login` again") && !said.contains(KEY)
         assert std.sys.Fs.read_text(KEY_FILE)? == "$KEY\n"
     }
 }
@@ -436,6 +436,6 @@ test "status without a key says how to log in" {
         assert run(["status"]) == 1
         assert Script.sent().is_empty()
         assert std.sys.Stdio.Capture.stdout_text()? == ""
-        assert std.sys.Stdio.Capture.stderr_text()?.contains("`garmin login`")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("`garm login`")
     }
 }

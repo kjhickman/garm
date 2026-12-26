@@ -1,5 +1,5 @@
 /// The day-long tokens Garmin trades an API key for.
-namespace garmin
+namespace garm
 
 priv const TOKEN_PATH: str = "/personalapitoken-service/personal-api/personal-api-key/token"
 
@@ -82,7 +82,7 @@ priv fn accept(move response: Response, path: str, secret: std.Redacted<str>, so
         401 => {
             let remedy = match source {
                 .Environment => "update $KEY_NAME"
-                .Login => "run `garmin login` again"
+                .Login => "run `garm login` again"
             }
             "Garmin refused the API key (401 for $path). It may have expired or been revoked. Create a new one at $KEY_PAGE and $remedy"
         }
@@ -139,13 +139,13 @@ priv fn saved_token(key: std.Redacted<str>) -> Option<std.Redacted<str>> needs {
 /// run, so failing here only warns.
 priv fn save_token(saved: SavedToken) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let .Some(path) = cache_path() else {
-        return std.sys.Stdio.eprintln("garmin: warning: no HOME or XDG_CACHE_HOME, so the token wasn't saved")
+        return std.sys.Stdio.eprintln("garm: warning: no HOME or XDG_CACHE_HOME, so the token wasn't saved")
     }
     try {
         make_private_dir(std.path.parent(path) ?? ".")?
         publish(path, std.bytes.of_str(std.json.encode(saved)), 0o600, true)?
     } catch {
-        std.sys.IoError { kind, path: at } => std.sys.Stdio.eprintln("garmin: warning: the token wasn't saved: $at: ${kind.message()}")
+        std.sys.IoError { kind, path: at } => std.sys.Stdio.eprintln("garm: warning: the token wasn't saved: $at: ${kind.message()}")
     }
 }
 

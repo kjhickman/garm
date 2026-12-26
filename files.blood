@@ -1,5 +1,5 @@
 /// Files that appear complete or not at all.
-namespace garmin
+namespace garm
 
 /// Writes `bytes` to a new file beside `path`, created with `mode`, and then gives it that name.
 /// Fails `Exists`, leaving the file there alone, unless `overwrite`.

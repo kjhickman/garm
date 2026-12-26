@@ -1,5 +1,5 @@
 /// Garmin's whole answer to a query, however many requests that takes.
-namespace garmin
+namespace garm
 
 /// The body of Garmin's answer to `query`.
 pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
@@ -36,7 +36,7 @@ priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.
         }
         if done == 0 {
             let requests = (days.count + size - 1) / size
-            std.sys.Stdio.eprintln("garmin: Garmin won't send ${days.count} days at once, so this takes $requests requests of up to ${counted(size, "day")}")
+            std.sys.Stdio.eprintln("garm: Garmin won't send ${days.count} days at once, so this takes $requests requests of up to ${counted(size, "day")}")
         }
         done += size
     }

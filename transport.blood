@@ -1,5 +1,5 @@
 /// How a request reaches Garmin.
-namespace garmin
+namespace garm
 
 /// Why the program couldn't do what was asked, worded for the person who ran it.
 pub struct Failure {
@@ -39,7 +39,7 @@ priv const PATIENCE_SECONDS: u64 = 90
 pub fn send_patiently(request: Request) -> Response needs { Transport, std.sys.Clock, std.sys.Stdio } fails { Failure } {
     let response = Transport.send(request)?
     if response.status == 429 && seconds_to_wait(response.body) is .Some(seconds) && seconds <= PATIENCE_SECONDS {
-        std.sys.Stdio.eprintln("garmin: rate limited by Garmin, waiting ${counted(seconds, "second")}")
+        std.sys.Stdio.eprintln("garm: rate limited by Garmin, waiting ${counted(seconds, "second")}")
         std.sys.Clock.sleep(std.time.seconds(seconds.to_i64()))
         return Transport.send(request)?
     }

@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 /// Answers 23:30 on 1 March 2026 UTC, in a zone nine hours ahead.
 priv layer EveningInTokyo: std.sys.Clock {

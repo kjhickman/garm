@@ -1,5 +1,5 @@
-/// What `garmin activities` can search for: its options, and the query Garmin gets for them.
-namespace garmin
+/// What `garm activities` can search for: its options, and the query Garmin gets for them.
+namespace garm
 
 /// What `--sort` accepts, and Garmin's name for each. Garmin answers a name it doesn't know with an
 /// empty list instead of an error, so nothing else may be sent.

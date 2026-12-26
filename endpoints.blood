@@ -1,5 +1,5 @@
 /// Garmin's endpoints as one table, and the command line that table describes.
-namespace garmin
+namespace garm
 
 /// What an endpoint asks for. Each kind owns its arguments and the `{placeholders}` it fills.
 @derive(Copy)
@@ -215,7 +215,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
     let m = try { cli.matches(spec(rows), if args.is_empty() { ["--help"] } else { args.clone() })? } catch {
         // The usual message would repeat the argument, and here that's probably the key.
         cli.Usage { kind, .. } if kind is .Error(.UnexpectedArgument { .. }) && args[0] == "login" => {
-            fail cli.refuse("garmin: `garmin login` doesn't take the key as an argument, because your shell would keep it in its history. Run `garmin login` alone, then paste the key")
+            fail cli.refuse("garm: `garm login` doesn't take the key as an argument, because your shell would keep it in its history. Run `garm login` alone, then paste the key")
         }
         _ => ?
     }
@@ -227,7 +227,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
         "today" => .Today(day(m, cmd, "date", today)? ?? today)
         name => {
             let .Some(i) = rows.find_index({ row => row.name == name }) else {
-                fail cli.refuse("garmin: no command given")
+                fail cli.refuse("garm: no command given")
             }
             .Read(Job { query: query(rows[i], m, cmd, today)?, output: output(rows[i], m, cmd)? })
         }
@@ -235,7 +235,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
 }
 
 priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
-    let s = cli.with_version(cli.root("garmin", "Reads your own data from Garmin's Personal API, as one screen about your day or as JSON for scripts."), VERSION)
+    let s = cli.with_version(cli.root("garm", "Reads your own data from Garmin's Personal API, as one screen about your day or as JSON for scripts."), VERSION)
     let _ = cli.sub(mut s, cli.ROOT_CMD, "login", "Save your API key, typed at a prompt or piped in")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "logout", "Delete the saved key and token")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "status", "Check that Garmin accepts your key, and show where the key is")

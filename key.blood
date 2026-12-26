@@ -1,5 +1,5 @@
 /// The API key: how it's given, kept between runs and found again.
-namespace garmin
+namespace garm
 
 pub const KEY_NAME: str = "GARMIN_API_KEY"
 pub const KEY_PAGE: str = "https://connect.garmin.com/app/settings/personalApiToken"
@@ -13,7 +13,7 @@ pub struct Key {
 @derive(Copy)
 pub enum KeySource {
     Environment
-    /// `garmin login`, now or in an earlier run.
+    /// `garm login`, now or in an earlier run.
     Login
 }
 
@@ -23,7 +23,7 @@ pub fn find_key() -> Key needs { std.sys.Env, std.sys.Fs } fails { Failure, std.
         return Key { secret: std.Redacted.new(key.clone()), source: .Environment }
     }
     let .Some(secret) = saved_key()? else {
-        fail Failure { message: "no API key. Run `garmin login` to save one, or set $KEY_NAME" }
+        fail Failure { message: "no API key. Run `garm login` to save one, or set $KEY_NAME" }
     }
     Key { secret, source: .Login }
 }
@@ -42,7 +42,7 @@ pub fn log_in() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.s
     } catch {
         std.sys.IoError { kind, path: at } => fail Failure { message: "the key wasn't saved: $at: ${kind.message()}" }
     }
-    std.sys.Stdio.eprintln("garmin: logged in. The key is saved in $path")
+    std.sys.Stdio.eprintln("garm: logged in. The key is saved in $path")
     note_override()
 }
 
@@ -62,12 +62,12 @@ pub fn log_out() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failur
         }
     }
     if !left.is_empty() {
-        fail Failure { message: std.text.join(left, "\ngarmin: ") }
+        fail Failure { message: std.text.join(left, "\ngarm: ") }
     }
     std.sys.Stdio.eprintln(if deleted {
-        "garmin: logged out. The key still works at Garmin until you delete it at $KEY_PAGE"
+        "garm: logged out. The key still works at Garmin until you delete it at $KEY_PAGE"
     } else {
-        "garmin: you weren't logged in, so there was nothing to delete"
+        "garm: you weren't logged in, so there was nothing to delete"
     })
     note_override()
 }
@@ -93,7 +93,7 @@ pub fn show_status() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, 
 
 priv fn note_override() needs { std.sys.Env, std.sys.Stdio } {
     if std.sys.Env.var_non_empty(KEY_NAME) is .Some(_) {
-        std.sys.Stdio.eprintln("garmin: $KEY_NAME is set, and it overrides any saved key")
+        std.sys.Stdio.eprintln("garm: $KEY_NAME is set, and it overrides any saved key")
     }
 }
 
@@ -109,7 +109,7 @@ priv fn saved_key() -> Option<std.Redacted<str>> needs { std.sys.Env, std.sys.Fs
         std.sys.IoError { kind, .. } if kind is .NotFound => return .None
         _ => ?
     }
-    key_in(bytes, "$path doesn't hold an API key. Run `garmin login` to replace it")?
+    key_in(bytes, "$path doesn't hold an API key. Run `garm login` to replace it")?
 }
 
 /// Far longer than any key, and short enough to read whatever is piped in by mistake.

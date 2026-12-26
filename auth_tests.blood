@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 /// 2026-03-02T12:00:00Z.
 priv const NOW: u64 = 1_772_452_800
@@ -208,7 +208,7 @@ test "a saved token turned down partway through a range is replaced once" {
 
 test "only the user can read the saved token" {
     provide { std.sys.Fs = std.sys.SystemFs, std.sys.Env = std.sys.SystemEnv } {
-        let home = std.r#test.TempDir.with_prefix("garmin")?
+        let home = std.r#test.TempDir.with_prefix("garm")?
         defer std.r#test.TempDir.close_quiet(move home)
         let root = home.path()
         provide { Transport.Scripted, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {

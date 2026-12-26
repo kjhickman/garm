@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 priv const TODAY: std.time.Date = std.time.Date { year: 2026, month: 3, day: 2 }
 

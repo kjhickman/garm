@@ -1,4 +1,4 @@
-namespace garmin
+namespace garm
 
 priv fn request(path: str, authorization: str) -> Request {
     Request { method: .Get, path: path.clone(), authorization: std.Redacted.new(authorization.clone()), accept: "application/json", max_seconds: 30 }
