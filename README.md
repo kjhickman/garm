@@ -4,7 +4,7 @@
 
 ## Install it
 
-You need Blood 0.0.24, Clang 16 or later, and `curl`. Build the binary, then copy it to a directory on your `PATH`, such as `~/.local/bin`:
+You need Blood 0.0.24 and Clang 16 or later. Build the binary, then copy it to a directory on your `PATH`, such as `~/.local/bin`:
 
 ```sh
 blood build
@@ -13,6 +13,8 @@ install garm ~/.local/bin/
 ```
 
 Blood breaks compatibility between releases, so `package.blood` pins the version.
+
+`blood build` makes an optimized build. `blood run` makes an unoptimized one unless you pass `--release`. Use the optimized build with your real key, because it's the only one that the checks in [How it connects to Garmin](#how-it-connects-to-garmin) were made on.
 
 ## Log in
 
@@ -63,7 +65,7 @@ Start                      ID  Type     Distance (mi)  Time  Avg HR  Name
 2026-12-26 07:02  12345678901  running           3.11   28m     151  Morning Run
 ```
 
-`garm` leaves out values that Garmin doesn't have, and shows `-` for a line without any. The screen takes five requests. If one of them fails, you get an error and no screen.
+`garm` leaves out values that Garmin doesn't have, and shows `-` for a line without any. The screen takes five requests, which `garm` sends together. If one of them fails, you get an error and no screen.
 
 ### Find activities
 
@@ -83,13 +85,13 @@ garm activities --limit 5 | jq -r '.[] | "\(.activityId) \(.activityName)"'
 
 ### Read a long range
 
-On some endpoints, Garmin refuses a long range without saying how many days it accepts. `garm` then asks for half as many days until Garmin agrees, and reads the rest of the range in pieces of that length. You get one list, oldest first, the same as if Garmin had sent it all at once. A note on stderr says how many requests this takes. If any of them fails, `garm` prints no data.
+On some endpoints, Garmin refuses a long range without saying how many days it accepts. `garm` then asks for half as many days until Garmin agrees, and reads the rest of the range in pieces of that length, eight pieces at a time. You get one list, oldest first, the same as if Garmin had sent it all at once. A note on stderr says how many requests this takes. If any of them fails, `garm` prints no data.
 
 This applies to every command that takes `--from` and `--to`, except `activities`, which has `--limit` and `--start` instead. Only lists can be joined. If Garmin refuses a long range and its shorter answers aren't lists, `garm` tells you to ask for fewer days.
 
 ### Rate limits
 
-If you send too many requests, Garmin refuses the next one and can say how long to wait. If the wait is short, `garm` waits that long and sends the request once more. A message on stderr says how long the wait is. `garm` exits with 1 if the wait is long, if Garmin doesn't give one, or if it refuses the request again.
+If you send too many requests, Garmin refuses the next ones and can say how long to wait. If the wait is short, `garm` waits that long and sends the refused request once more. When Garmin refuses several requests that `garm` sent together, `garm` waits once, for the longest of their waits, and sends only those requests again. A message on stderr says how long the wait is. `garm` exits with 1 if a wait is long, if Garmin doesn't give one, or if it refuses a request again.
 
 ### Print a table
 
@@ -121,11 +123,40 @@ These commands have tables: `activities`, `body-battery`, `daily-summaries`, `hr
 
 Garmin trades your key for a token that lasts 24 hours. `garm` saves the token in `$XDG_CACHE_HOME/garmin/token.json`, or in `~/.cache/garmin/token.json` if that variable isn't set. Only your user can read the file. It holds the token, its expiry time, and a SHA-256 hash of the key, but not the key.
 
-`garm` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. `garm status` always asks for a new one, because that checks the key. If Garmin turns down a saved token, `garm` replaces it and tries once more. The only other request it sends again is one that hit a [rate limit](#rate-limits). You can delete the file at any time, and `garm logout` deletes it too.
+`garm` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. `garm status` always asks for a new one, because that checks the key. If Garmin turns down a saved token, `garm` replaces it and sends the requests that Garmin turned down once more. The only other requests that `garm` sends again are ones that hit a [rate limit](#rate-limits). Blood's HTTP client can repeat a request too, in [one case](#the-request-that-bloods-client-repeats). You can delete the file at any time, and `garm logout` deletes it too.
 
-## Why it runs curl
+## How it connects to Garmin
 
-Blood has its own TLS, but its authors describe it as unaudited and not for production. These requests carry a credential for your health data, so `garm` runs the system's `curl` instead. It passes the key and the token to `curl` on stdin, so they don't appear in `ps`.
+`garm` sends its requests with Blood's own HTTP client, over Blood's own TLS. Earlier versions ran the system's `curl` once for every request, and each `curl` opened a new connection. Now `garm` sends requests together and keeps its connections open between them. On one Mac, `garm today` took 0.9 seconds with `curl` and takes 0.2 seconds now. A year of steps took 2.2 seconds and takes 0.7 seconds.
+
+### The TLS isn't audited
+
+Blood's authors call its TLS and cryptography "early pre-alpha and unaudited", and they say not to use them in production. `garm` uses them to carry your key, your token, and your health data. A flaw in them could let someone on the network between you and Garmin read all three, or answer in Garmin's place. The TLS library that `curl` uses has had many years of attacks and fixes. Blood's has had no audit.
+
+These facts limit what a flaw can cost you:
+
+- The key is for Garmin's Personal API, which Garmin describes as a way to retrieve your own data. The key isn't your Garmin password, and `garm` never asks for that.
+- You can delete the key on [Garmin's Personal API token page](https://connect.garmin.com/app/settings/personalApiToken) at any time, and its tokens stop working with it. Delete it if you think someone else has it.
+- `garm` sends the key only when it trades the key for a token. Every other request carries the token, which lasts 24 hours.
+- `garm` connects to `personal.connectapi.garmin.com` and to no other host, and only over HTTPS. It doesn't follow redirects. It refuses to connect if that name leads to a private address.
+
+With Blood 0.0.24, a test build of `garm` refused each of these: another site's server in Garmin's place, a server with a certificate that it signed itself, and Garmin's own server after the test set the clock 30 years ahead. Those checks catch the plain mistakes. They don't replace an audit.
+
+If you don't want this risk, use commit `2c664b7`, the last one that ran `curl`.
+
+### The certificates it trusts
+
+`garm` trusts the certificate authorities in `/etc/ssl/cert.pem`, the file that the system's `curl` reads on macOS. If that file is missing or empty, `garm` uses the authorities that Blood finds for your operating system. On macOS those come from the Keychain, and asking the Keychain adds 0.2 seconds to every run that connects.
+
+`garm` reads the file and not the Keychain, so on macOS it doesn't see what you changed in the Keychain. It doesn't trust an authority that you added there. It still trusts an authority that you marked as untrusted there, if the file lists it.
+
+### Proxies
+
+`garm` connects to Garmin directly. It ignores `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`, which earlier versions obeyed because `curl` does. If your network reaches the internet only through a proxy, `garm` can't connect. If a proxy on your network decrypts TLS and signs with its own certificate authority, `garm` refuses its certificates unless `/etc/ssl/cert.pem` lists that authority.
+
+### The request that Blood's client repeats
+
+`garm` repeats a request only after Garmin turns down a saved token or sets a rate limit. Blood's client adds one case of its own. If Garmin closes a connection that `garm` kept open, and a GET on that connection gets no part of an answer, the client sends that GET once more on a new connection. The client never repeats the request that carries the key.
 
 ## Add an endpoint
 
