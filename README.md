@@ -2,26 +2,30 @@
 
 `garmin` reads your own data from Garmin's Personal API. It prints the JSON, so you can use it in a script, or a table if you ask for one. It's written in [Blood](https://github.com/anomalyco/blood).
 
-## Build it
+## Install it
 
-You need Blood 0.0.23, Clang 16 or later, and `curl`.
+You need Blood 0.0.23, Clang 16 or later, and `curl`. Build the binary, then copy it to a directory on your `PATH`, such as `~/.local/bin`:
 
 ```sh
 blood build
+mkdir -p ~/.local/bin
+install garmin ~/.local/bin/
 ```
 
-This writes the binary to `./garmin`. Blood breaks compatibility between releases, so `package.blood` pins the version.
+Blood breaks compatibility between releases, so `package.blood` pins the version.
 
-## Set up your key
+## Log in
 
 1. Create a key on [Garmin's Personal API token page](https://connect.garmin.com/app/settings/personalApiToken).
-2. Set `GARMIN_API_KEY` in your environment, or put it in a file named `.env` in the directory you run `garmin` from:
+2. Run `garmin login` and paste the key. The terminal doesn't show it.
 
-```sh
-GARMIN_API_KEY=your-key
-```
+`garmin` checks the key with Garmin and saves it, so you can run commands from any directory. You can also pipe the key in, for example with `pbpaste | garmin login`. Keys expire. When yours does, create a new one and run `garmin login` again.
 
-The environment wins if both are set. This repository's `.gitignore` covers `.env`.
+`garmin` saves the key in `$XDG_CONFIG_HOME/garmin/connect-personal-api-key`, or in `~/.config/garmin/connect-personal-api-key` if that variable isn't set. The file isn't encrypted, but only your user can read it. Garmin's own Python client keeps its key in the same file, so the two share a login.
+
+`garmin logout` deletes the key and the saved token from your computer, which logs out the Python client too. The key still works at Garmin until you delete it on the token page.
+
+In a script, you can set `GARMIN_API_KEY` instead. When it's set, `garmin` uses it and ignores the saved key.
 
 ## Use it
 
@@ -77,14 +81,14 @@ JSON goes to stdout exactly as Garmin sent it, plus a newline. If a [long range]
 | Exit code | Meaning |
 |---|---|
 | 0 | It worked |
-| 1 | Garmin, the network, or a file got in the way |
+| 1 | You aren't logged in, or Garmin, the network or a file got in the way |
 | 2 | The command line was wrong |
 
 ## How the token cache works
 
 Garmin trades your key for a token that lasts 24 hours. `garmin` saves the token in `$XDG_CACHE_HOME/garmin/token.json`, or in `~/.cache/garmin/token.json` if that variable isn't set. Only your user can read the file. It holds the token, its expiry time, and a SHA-256 hash of the key, but not the key.
 
-`garmin` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. If Garmin turns down a saved token, `garmin` replaces it and tries once more. The only other request it sends again is one that hit a [rate limit](#rate-limits). You can delete the file at any time.
+`garmin` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. If Garmin turns down a saved token, `garmin` replaces it and tries once more. The only other request it sends again is one that hit a [rate limit](#rate-limits). You can delete the file at any time, and `garmin logout` deletes it too.
 
 ## Why it runs curl
 
