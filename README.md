@@ -1,6 +1,6 @@
 # garmin
 
-`garmin` reads your own data from Garmin's Personal API and prints the JSON, so you can use it in a terminal or a script. It's written in [Blood](https://github.com/anomalyco/blood).
+`garmin` reads your own data from Garmin's Personal API. It prints the JSON, so you can use it in a script, or a table if you ask for one. It's written in [Blood](https://github.com/anomalyco/blood).
 
 ## Build it
 
@@ -44,7 +44,25 @@ To print the name and ID of your latest activities:
 garmin activities --limit 5 | jq -r '.[] | "\(.activityId) \(.activityName)"'
 ```
 
-JSON goes to stdout exactly as Garmin sent it, plus a newline. Messages go to stderr. If Garmin has nothing for a day, some endpoints send an empty answer, and `garmin` prints nothing.
+### Print a table
+
+Some commands take `--table`, which prints a table instead of JSON:
+
+```console
+$ garmin steps --from 2026-02-01 --to 2026-02-03 --table
+Date        Steps  Goal  Distance (mi)
+2026-02-01   8214  9000           3.91
+2026-02-02  11630  9000           5.52
+2026-02-03   6048  9060           2.87
+```
+
+Units follow the measurement system set in your Garmin account: kilometers and kilograms for metric, miles and pounds for statute (US or UK). To switch, change the setting in Garmin Connect. The next table uses the new units. `garmin` never converts the JSON.
+
+These commands have tables: `activities`, `body-battery`, `daily-summaries`, `hrv-summaries`, `sleep-summaries`, `steps`, `stress` and `weight-measurements`. A `-` means Garmin has no value. In `daily-summaries`, `BB` is Body Battery. If there's nothing to show, `garmin` says so on stderr and exits with 0.
+
+### Output and exit codes
+
+JSON goes to stdout exactly as Garmin sent it, plus a newline. Messages go to stderr. If Garmin has nothing for a day, some endpoints send an empty answer, and `garmin` prints nothing unless you asked for a table.
 
 | Exit code | Meaning |
 |---|---|
@@ -71,3 +89,16 @@ Endpoint { name: "hrv", help: "Heart rate variability for a day", params: .Day, 
 ```
 
 `params` picks the arguments the command takes and the placeholders it fills in `path`. `Params`, in the same file, lists them. If the endpoint sends a ZIP, add `reply: .Zip` and the command saves a file instead of printing. Then run `blood test`.
+
+To give a command `--table`, add its columns to the row:
+
+```blood
+Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/...", table: .Some(Table {
+    columns: [
+        Column { heading: "Date", field: "date", kind: .Text },
+        Column { heading: "Charged", field: "charged", kind: .Whole },
+    ]
+}) },
+```
+
+`field` is where each row of the answer keeps the value, with dots between nested keys. `kind` says what the value is and the unit Garmin sends it in. `Kind`, in `tables.blood`, lists them. A distance or weight column converts itself and adds its unit to the heading. If the list of rows is under a key instead of at the top of the answer, name the key with `rows: "data"`. Add a sample answer and its table to `samples()` in `tables_tests.blood`, because the tests fail without one.
