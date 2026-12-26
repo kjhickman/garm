@@ -2,6 +2,6 @@ Package {
     name: "garm"
     version: "0.1.0"
     entry: "garm.main"
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
     caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty]
 }

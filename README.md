@@ -4,7 +4,7 @@
 
 ## Install it
 
-You need Blood 0.0.23, Clang 16 or later, and `curl`. Build the binary, then copy it to a directory on your `PATH`, such as `~/.local/bin`:
+You need Blood 0.0.24, Clang 16 or later, and `curl`. Build the binary, then copy it to a directory on your `PATH`, such as `~/.local/bin`:
 
 ```sh
 blood build
