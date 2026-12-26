@@ -35,7 +35,7 @@ garmin activity-download 1234567890 -o run.zip
 garmin get '/usersummary-service/usersummary/daily?calendarDate=2026-03-01'
 ```
 
-`garmin --help` lists every command, and `garmin COMMAND --help` lists its options. `garmin get` reads any other GET endpoint.
+`garmin` on its own lists every command, and `garmin COMMAND --help` lists its options. `garmin get` reads any other GET endpoint.
 
 To print the name and ID of your latest activities:
 

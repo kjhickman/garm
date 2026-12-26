@@ -49,7 +49,6 @@ test "every row's placeholders are filled by its kind" {
 
 test "bad command lines are usage errors" {
     let refused: Vec<Vec<str>> = [
-        [],
         ["no-such-command"],
         ["sleep", "--date", "2026-02-30"],
         ["sleep", "--date", "2026-2-3"],

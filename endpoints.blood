@@ -83,10 +83,10 @@ pub struct Job {
     pub output: Output
 }
 
-/// Reads `args`, filling in dates left out from `today`.
+/// Reads `args`, filling in dates left out from `today`. No `args` at all asks for the help.
 pub fn parse(args: Vec<str>, today: std.time.Date) -> Job fails { cli.Usage } {
     let rows = endpoints()
-    let m = cli.matches(spec(rows), args)?
+    let m = cli.matches(spec(rows), if args.is_empty() { ["--help"] } else { args.clone() })?
     let cmd = cli.chosen(m, cli.ROOT_CMD)
     let .Some(i) = rows.find_index({ row => row.name == m.spec.command_name(cmd) }) else {
         fail cli.refuse("garmin: no command given")
