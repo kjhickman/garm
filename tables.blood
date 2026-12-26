@@ -7,6 +7,8 @@ pub enum Kind {
     Text
     /// `YYYY-MM-DD HH:MM:SS`, shown to the minute.
     Moment
+    /// A word in capitals, shown in lower case. `NONE` and `INVALID` mean there's no value.
+    Status
     /// A number, shown without decimals.
     Whole
     /// Seconds.
@@ -54,7 +56,7 @@ priv fn unit(kind: Kind, units: Units) -> Option<Unit> {
             .Metric => Unit { name: "kg", size: 1000.0, decimals: 1 }
             .Statute => Unit { name: "lb", size: 453.59237, decimals: 1 }
         })
-        .Text | .Moment | .Whole | .Duration => .None
+        .Text | .Moment | .Status | .Whole | .Duration => .None
     }
 }
 
@@ -70,7 +72,7 @@ pub fn units_from(settings: [u8]) -> Units fails { Failure } {
     match system {
         "metric" => .Metric
         "statute_us" | "statute_uk" => .Statute
-        _ => fail Failure { message: "can't tell which units your Garmin account uses (measurementSystem is \"${printable(system)}\"). Leave out --table to get the JSON" }
+        _ => fail Failure { message: "can't tell which units your Garmin account uses (measurementSystem is \"${printable(system)}\"). Commands that print JSON still work" }
     }
 }
 
@@ -85,7 +87,7 @@ pub fn rows_in(answer: std.json.Value, table: Table, path: str) -> [std.json.Val
     if value_at(answer, table.rows) is .Some(found) && found is .List(items) && items.view_of().all({ row => row.is_object() }) {
         return items.view_of()
     }
-    fail Failure { message: "Garmin's answer for $path doesn't have the rows a table needs. Leave out --table to see it" }
+    fail Failure { message: "Garmin's answer for $path doesn't have the list it should. To see it, run `garmin get '$path'`" }
 }
 
 /// What `value` keeps under `field`, keys joined by dots. An empty `field` is `value` itself.
@@ -103,7 +105,7 @@ priv fn value_at(value: std.json.Value, field: str) -> Option<view std.json.Valu
 pub fn render(table: Table, rows: [std.json.Value], units: Units) -> str {
     let grid: Vec<Vec<str>> = [[heading(column, units) for column in table.columns]]
     for row in rows {
-        grid.push([cell(row, column, units) ?? "-" for column in table.columns])
+        grid.push([cell(row, column.field, column.kind, units) ?? "-" for column in table.columns])
     }
     let widths: Vec<u64> = [0 for _ in table.columns]
     for line in grid {
@@ -118,7 +120,7 @@ pub fn render(table: Table, rows: [std.json.Value], units: Units) -> str {
             if i > 0 {
                 out.push("  ")
             }
-            if !(table.columns[i].kind is .Text | .Moment) {
+            if !(table.columns[i].kind is .Text | .Moment | .Status) {
                 out.push("$gap${line[i]}")
             } else if i + 1 < widths.len() {
                 out.push("${line[i]}$gap")
@@ -138,33 +140,41 @@ priv fn heading(column: Column, units: Units) -> str {
     }
 }
 
-/// `row`'s value for `column`, or `.None` if it's missing or isn't what the column holds.
-priv fn cell(row: std.json.Value, column: Column, units: Units) -> Option<str> {
-    let value = value_at(row, column.field)?
-    match column.kind {
+/// `row`'s value for `field`, or `.None` if it's missing or isn't a `kind`.
+priv fn cell(row: std.json.Value, field: str, kind: Kind, units: Units) -> Option<str> {
+    let value = value_at(row, field)?
+    match kind {
         .Text | .Moment => {
             let text = printable(value.as_str()?).trim()
-            let end = if column.kind is .Moment { text.floor_char_boundary("YYYY-MM-DD HH:MM".len()) } else { text.len() }
+            let end = if kind is .Moment { text.floor_char_boundary("YYYY-MM-DD HH:MM".len()) } else { text.len() }
             if end == 0 { .None } else { .Some(text[0..end].clone()) }
         }
-        .Whole => .Some(std.text.fmt_f64_fixed(value.as_f64()?, 0))
-        .Duration => duration(value.as_f64()?)
+        .Status => {
+            let status = printable(value.as_str()?).trim().lower()
+            if status is "" | "none" | "invalid" { .None } else { .Some(status) }
+        }
+        .Whole => .Some(std.text.fmt_f64_fixed(measured(value)?, 0))
+        .Duration => .Some(duration(measured(value)?))
         .Distance | .Weight => {
-            let shown = unit(column.kind, units)?
-            .Some(std.text.fmt_f64_fixed(value.as_f64()? / shown.size, shown.decimals))
+            let shown = unit(kind, units)?
+            .Some(std.text.fmt_f64_fixed(measured(value)? / shown.size, shown.decimals))
         }
     }
 }
 
+/// The number in `value`. Nothing measured here can be below zero, so a negative number is taken
+/// to mean that Garmin has no measurement.
+priv fn measured(value: std.json.Value) -> Option<f64> {
+    let number = value.as_f64()?
+    if number < 0.0 { .None } else { .Some(number) }
+}
+
 /// `seconds` to the nearest minute, such as `7h 32m` or `55m`.
-priv fn duration(seconds: f64) -> Option<str> {
-    if seconds < 0.0 {
-        return .None
-    }
+priv fn duration(seconds: f64) -> str {
     let minutes = std.f64.round(seconds / 60.0)
     let hours = std.f64.floor(minutes / 60.0)
     let rest = "${std.text.fmt_f64_fixed(minutes - hours * 60.0, 0)}m"
-    .Some(if hours > 0.0 { "${std.text.fmt_f64_fixed(hours, 0)}h $rest" } else { rest })
+    if hours > 0.0 { "${std.text.fmt_f64_fixed(hours, 0)}h $rest" } else { rest }
 }
 
 /// `text` with every control character replaced, so it can't move the cursor, start a new line

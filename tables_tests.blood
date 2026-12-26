@@ -100,6 +100,16 @@ test "a value that's missing, null or of another type is a dash" {
     ]
 }
 
+test "a number below zero is a dash, because nothing here can be negative" {
+    let body = "[{\"calendarDate\":\"2026-03-01\",\"values\":{\"overallStressLevel\":-1,\"restStressDuration\":-2,\"lowStressDuration\":0}},{\"calendarDate\":\"2026-03-02\",\"values\":{\"overallStressLevel\":0}}]"
+    assert table_of("stress", body)? == [
+        "Date        Average  High  Medium  Low  Rest",
+        "2026-03-01        -     -       -   0m     -",
+        "2026-03-02        0     -       -    -     -",
+    ]
+    assert table_of("steps", "[{\"calendarDate\":\"2026-03-01\",\"totalSteps\":-1,\"totalDistance\":-1}]")?[1] == "2026-03-01      -     -              -"
+}
+
 test "columns line up by the cells a terminal gives each character" {
     let activity = "\"activityId\":1,\"startTimeLocal\":\"2026-03-01 07:05:00\",\"distance\":null,\"duration\":60,\"averageHR\":99"
     let body = "[{$activity,\"activityType\":{\"typeKey\":\"散歩🏃\"},\"activityName\":\"朝の散歩 \"},{$activity,\"activityType\":{\"typeKey\":\"café\"},\"activityName\":\"🏃‍♀️ Run\"}]"

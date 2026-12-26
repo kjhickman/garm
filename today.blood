@@ -1,0 +1,122 @@
+/// `garmin today`: one day on one screen, for a person to read.
+namespace garmin
+
+/// A value and the words around it, which are left out with it when Garmin has no value.
+priv struct Part {
+    before: str = ""
+    field: str
+    kind: Kind = .Whole
+    /// Where the total that `field` counts towards is, such as a goal. It's never shown alone.
+    of: Option<str> = .None
+    after: str = ""
+}
+
+priv struct Line {
+    /// Empty when the line goes on from the one above. Such a line is left out if it has no values.
+    label: str = ""
+    /// The command whose answer has the values.
+    source: str
+    parts: Vec<Part>
+}
+
+priv fn day_lines() -> Vec<Line> {
+    [
+        Line { label: "Sleep", source: "sleep", parts: [
+            Part { field: "sleepTimeSeconds", kind: .Duration },
+            Part { before: "score ", field: "sleepScores.overall.value" },
+        ] },
+        Line { source: "sleep", parts: [
+            Part { before: "deep ", field: "deepSleepSeconds", kind: .Duration },
+            Part { before: "light ", field: "lightSleepSeconds", kind: .Duration },
+            Part { before: "REM ", field: "remSleepSeconds", kind: .Duration },
+            Part { before: "awake ", field: "awakeSleepSeconds", kind: .Duration },
+        ] },
+        Line { label: "HRV", source: "hrv-summaries", parts: [
+            Part { field: "lastNightAvg", after: " ms" },
+            Part { field: "status", kind: .Status },
+            Part { before: "7-day average ", field: "weeklyAvg" },
+        ] },
+        Line { label: "Resting HR", source: "daily-summary", parts: [
+            Part { field: "restingHeartRate" },
+            Part { before: "7-day average ", field: "lastSevenDaysAvgRestingHeartRate" },
+        ] },
+        Line { label: "Body Battery", source: "daily-summary", parts: [
+            Part { field: "bodyBatteryMostRecentValue", after: " latest" },
+            Part { before: "high ", field: "bodyBatteryHighestValue" },
+            Part { before: "low ", field: "bodyBatteryLowestValue" },
+        ] },
+        Line { label: "Stress", source: "daily-summary", parts: [
+            Part { field: "averageStressLevel", after: " average" },
+        ] },
+        Line { label: "Steps", source: "daily-summary", parts: [
+            Part { field: "totalSteps", of: .Some("dailyStepGoal") },
+            Part { field: "totalDistanceMeters", kind: .Distance },
+        ] },
+    ]
+}
+
+/// Prints what Garmin has about `date`, once every answer is in.
+pub fn show_day(date: std.time.Date) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+    let session = sign_in()?
+    let units = units_from(fetch(mut session, .Path(PROFILE_SETTINGS.clone()), .Json)?)?
+    let lines = day_lines()
+    let answers: Map<str, Vec<std.json.Value>> = Map.new()
+    let activities = labelled("Activities", "none")
+    for row in endpoints() {
+        if lines.any({ line => line.source == row.name }) {
+            answers.insert(row.name.clone(), rows_on(mut session, row, date)?)
+        }
+        if row.name == "activities" && row.table is .Some(table) {
+            let found = rows_on(mut session, row, date)?
+            if !found.is_empty() {
+                activities = "\n${render(table, found, units)}"
+            }
+        }
+    }
+
+    let screen = "${std.time.weekday_long(std.time.weekday(date))}, ${std.time.month_long(date.month)} ${date.day.to_u64()}, ${date.year}\n\n"
+    for line in lines {
+        let shown: Vec<str> = []
+        if answers.get_view(line.source) is .Some(rows) && rows.get_view(0) is .Some(row) {
+            shown = [words for part in line.parts if words_for(part, row, units) is .Some(words)]
+        }
+        if !shown.is_empty() {
+            screen.push(labelled(line.label, std.text.join(shown, ", ")))
+        } else if !line.label.is_empty() {
+            screen.push(labelled(line.label, "-"))
+        }
+    }
+    screen.push(activities)
+    std.sys.Stdio.write_out(screen)?
+}
+
+/// The rows in what `endpoint` says about `date`. An answer that isn't a list is one row.
+priv fn rows_on(mut session: Session, endpoint: Endpoint, date: std.time.Date) -> Vec<std.json.Value> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let path = endpoint.path_on(date)
+    let body = fetch(mut session, .Path(path.clone()), .Json)?
+    if body.is_empty() {
+        return []
+    }
+    let answer = parse_json(body, path)?
+    match endpoint.table {
+        .Some(table) => [row.clone() for row in rows_in(answer, table, path)?]
+        .None => [answer]
+    }
+}
+
+priv fn words_for(part: Part, row: std.json.Value, units: Units) -> Option<str> {
+    let words = "${part.before}${cell(row, part.field, part.kind, units)?}"
+    if part.of is .Some(field) && cell(row, field, part.kind, units) is .Some(total) {
+        words.push(" of $total")
+    }
+    if unit(part.kind, units) is .Some(shown) {
+        words.push(" ${shown.name}")
+    }
+    words.push(part.after)
+    .Some(words)
+}
+
+/// `text` beside `label`, in a column that leaves room for the longest label.
+priv fn labelled(label: str, text: str) -> str {
+    "$label${" ".repeat("Body Battery  ".len() - label.len())}$text\n"
+}

@@ -61,7 +61,8 @@ test "no arguments prints the help, even without a key" {
     assert help.contains("activity-download")
     assert help.find("\n  login ")? < help.find("\n  logout ")?
     assert help.find("\n  logout ")? < help.find("\n  status ")?
-    assert help.find("\n  status ")? < help.find("\n  daily-summary ")?
+    assert help.find("\n  status ")? < help.find("\n  today ")?
+    assert help.find("\n  today ")? < help.find("\n  daily-summary ")?
     assert help == help_for(["--help"])?
 }
 

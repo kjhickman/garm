@@ -152,6 +152,12 @@ pub fn endpoints() -> Vec<Endpoint> {
     ]
 }
 
+/// The path that asks for `date` alone. For activities, that's up to 100 of them.
+pub fn Endpoint.path_on(endpoint: Endpoint, date: std.time.Date) -> str {
+    let filled = endpoint.path.replace("{date}", "$date").replace("{from}", "$date").replace("{to}", "$date")
+    filled.replace("{start}", "0").replace("{limit}", "100").replace("{filters}", date_filters(.Some(date), .Some(date)))
+}
+
 /// The days a range command reads.
 pub struct Days {
     /// The path that asks for them, with `{from}` and `{to}` still to fill.
@@ -193,6 +199,7 @@ pub enum Command {
     LogIn
     LogOut
     Status
+    Today(std.time.Date)
     Read(Job)
 }
 
@@ -217,6 +224,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
         "login" => .LogIn
         "logout" => .LogOut
         "status" => .Status
+        "today" => .Today(day(m, cmd, "date", today)? ?? today)
         name => {
             let .Some(i) = rows.find_index({ row => row.name == name }) else {
                 fail cli.refuse("garmin: no command given")
@@ -227,10 +235,12 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
 }
 
 priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
-    let s = cli.with_version(cli.root("garmin", "Reads your own data from Garmin's Personal API and prints the JSON."), "garmin $VERSION")
+    let s = cli.with_version(cli.root("garmin", "Reads your own data from Garmin's Personal API, as one screen about your day or as JSON for scripts."), "garmin $VERSION")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "login", "Save your API key, typed at a prompt or piped in")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "logout", "Delete the saved key and token")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "status", "Check that Garmin accepts your key, and show where the key is")
+    let today = cli.sub(mut s, cli.ROOT_CMD, "today", "Your day on one screen, from sleep to activities")
+    option(mut s, today, "date", "DATE", help: "The day to show (default: today)", section: DATES.clone())
     for row in rows {
         let cmd = cli.sub(mut s, cli.ROOT_CMD, row.name.clone(), row.help.clone())
         match row.params {

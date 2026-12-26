@@ -1,0 +1,206 @@
+namespace garmin
+
+priv const SLEEP: str = "/sleep-service/sleep/dailySleep?date=2026-12-26"
+
+priv const HRV: str = "/hrv-service/hrv/daily/2026-12-26/2026-12-26"
+
+priv const SUMMARY: str = "/usersummary-service/usersummary/daily?calendarDate=2026-12-26"
+
+priv const ACTIVITIES: str = "/activitylist-service/activities/search/activities?start=0&limit=100&startDate=2026-12-26&endDate=2026-12-26"
+
+priv const SETTINGS: str = "/userprofile-service/userprofile/settings"
+
+priv const SLEEP_BODY: str = "{\"sleepTimeSeconds\":27120,\"sleepScores\":{\"overall\":{\"value\":82}},\"deepSleepSeconds\":4200,\"lightSleepSeconds\":14520,\"remSleepSeconds\":6000,\"awakeSleepSeconds\":1200}"
+
+priv const HRV_BODY: str = "{\"hrvSummaries\":[{\"calendarDate\":\"2026-12-26\",\"weeklyAvg\":60,\"lastNightAvg\":62,\"status\":\"BALANCED\"}]}"
+
+priv const SUMMARY_BODY: str = "{\"restingHeartRate\":52,\"lastSevenDaysAvgRestingHeartRate\":53,\"bodyBatteryMostRecentValue\":64,\"bodyBatteryHighestValue\":91,\"bodyBatteryLowestValue\":40,\"averageStressLevel\":28,\"totalSteps\":8214,\"dailyStepGoal\":9000,\"totalDistanceMeters\":6292.5}"
+
+priv const RUN: str = "{\"activityId\":12345678901,\"activityName\":\"Morning Run\",\"startTimeLocal\":\"2026-12-26 07:02:11\",\"activityType\":{\"typeKey\":\"running\"},\"distance\":5005.0,\"duration\":1680.0,\"averageHR\":151.0}"
+
+priv const STATUTE: str = "{\"measurementSystem\":\"statute_us\"}"
+
+/// Signs in a new user whose Garmin has a full day on 2026-12-26.
+priv fn set_day() needs { Script, std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("HOME", "/home/me")
+    std.sys.Env.Test.set(KEY_NAME, KEY)
+    Script.answer(200, token(2_000_000_000))
+    for (path, body) in [(SLEEP, SLEEP_BODY), (HRV, HRV_BODY), (SUMMARY, SUMMARY_BODY), (ACTIVITIES, "[$RUN]"), (SETTINGS, STATUTE)] {
+        Script.answer_path(path, 200, body)
+    }
+}
+
+/// Runs `today --date 2026-12-26` on a full day, except for `changes`, each a path with another
+/// status and body.
+priv fn day_with(changes: Vec<(str, u64, str)>) -> Ran fails { std.Malformed } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        for (path, status, body) in changes {
+            Script.answer_path(path, status, body)
+        }
+        let code = run(["today", "--date", "2026-12-26"])
+        Ran { code, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()?, sent: Script.sent() }
+    }
+}
+
+/// The lines of a day that's full except for `body` at `path`.
+priv fn lines_with(path: str, body: str) -> Vec<str> fails { std.Malformed } {
+    let ran = day_with([(path.clone(), 200, body.clone())])?
+    assert ran.code == 0 && ran.err == ""
+    ran.out.lines()
+}
+
+/// The line that `body`, a daily summary, gives under `label`.
+priv fn summary_line(label: str, body: str) -> str fails { std.Malformed, NotFound } {
+    let lines = lines_with(SUMMARY, body)?
+    let at = lines.find_index({ line => line.starts_with(label) }) ?? lines.len()
+    lines[at].strip_prefix(label)?.trim()
+}
+
+test "a full day is one screen" {
+    let ran = day_with([])?
+    assert ran.code == 0 && ran.err == ""
+    assert ran.out == """
+        Saturday, December 26, 2026
+
+        Sleep         7h 32m, score 82
+                      deep 1h 10m, light 4h 2m, REM 1h 40m, awake 20m
+        HRV           62 ms, balanced, 7-day average 60
+        Resting HR    52, 7-day average 53
+        Body Battery  64 latest, high 91, low 40
+        Stress        28 average
+        Steps         8214 of 9000, 3.91 mi
+
+        Start                      ID  Type     Distance (mi)  Time  Avg HR  Name
+        2026-12-26 07:02  12345678901  running           3.11   28m     151  Morning Run
+
+        """
+}
+
+test "each answer is asked for once, after one key exchange, even when the token can't be saved" {
+    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        assert run(["today", "--date", "2026-12-26"]) == 0
+        let sent = Script.sent()
+        sent.sort()
+        let expected: Vec<str> = [EXCHANGE]
+        for path in [SLEEP, HRV, SUMMARY, ACTIVITIES, SETTINGS] {
+            expected.push("GET $path Bearer ${token(2_000_000_000)}")
+        }
+        expected.sort()
+        assert sent == expected
+    }
+}
+
+test "without --date it's the day it is now, and the words work" {
+    for (args, date) in [("today", "1970-01-01"), ("today --date today", "1970-01-01"), ("today --date yesterday", "1969-12-31")] {
+        let ran = ran_against(args.split(" "), [(200, "{\"measurementSystem\":\"metric\"}"), (200, ""), (200, ""), (200, ""), (200, "")], .None)?
+        assert ran.code == 0 && ran.sent.len() == 5
+        for line in ran.sent {
+            for asked in dates_in(line) {
+                assert "$asked" == date
+            }
+        }
+        assert ran.out.starts_with(if date == "1970-01-01" { "Thursday, January 1, 1970\n" } else { "Wednesday, December 31, 1969\n" })
+    }
+}
+
+test "a day without data is dashes, not an error" {
+    let ran = day_with([(SLEEP, 200, "{\"dailySleepDTO\":null}"), (HRV, 204, ""), (SUMMARY, 200, "{\"totalSteps\":null,\"dailyStepGoal\":null}"), (ACTIVITIES, 200, "[]")])?
+    assert ran.code == 0 && ran.err == ""
+    assert ran.out == """
+        Saturday, December 26, 2026
+
+        Sleep         -
+        HRV           -
+        Resting HR    -
+        Body Battery  -
+        Stress        -
+        Steps         -
+        Activities    none
+
+        """
+}
+
+test "an empty answer only empties its own lines" {
+    let cases: Vec<(str, Vec<str>)> = [
+        (SLEEP, ["Sleep"]),
+        (HRV, ["HRV"]),
+        (SUMMARY, ["Resting HR", "Body Battery", "Stress", "Steps"]),
+        (ACTIVITIES, ["Activities"]),
+    ]
+    for (path, labels) in cases {
+        let empty = [line.clone() for line in lines_with(path, "")? if line.ends_with("  -") || line.ends_with("  none")]
+        assert [line.split("  ")[0].clone() for line in empty] == labels
+    }
+}
+
+test "a missing value takes its words and its comma with it" {
+    let cases: Vec<(str, str, str)> = [
+        ("Resting HR", "{\"restingHeartRate\":52}", "52"),
+        ("Resting HR", "{\"lastSevenDaysAvgRestingHeartRate\":53}", "7-day average 53"),
+        ("Body Battery", "{\"bodyBatteryMostRecentValue\":64,\"bodyBatteryLowestValue\":40}", "64 latest, low 40"),
+        ("Body Battery", "{\"bodyBatteryHighestValue\":91}", "high 91"),
+        ("Stress", "{\"averageStressLevel\":-1}", "-"),
+        ("Stress", "{\"averageStressLevel\":0}", "0 average"),
+        ("Steps", "{\"totalSteps\":8214,\"dailyStepGoal\":9000}", "8214 of 9000"),
+        ("Steps", "{\"totalSteps\":8214,\"totalDistanceMeters\":1609.344}", "8214, 1.00 mi"),
+        ("Steps", "{\"dailyStepGoal\":9000,\"totalDistanceMeters\":1609.344}", "1.00 mi"),
+        ("Steps", "{\"totalSteps\":null,\"dailyStepGoal\":9000}", "-"),
+        ("Steps", "{\"totalSteps\":-2,\"dailyStepGoal\":9000}", "-"),
+        ("Steps", "{\"totalSteps\":0,\"dailyStepGoal\":9000,\"totalDistanceMeters\":0}", "0 of 9000, 0.00 mi"),
+    ]
+    for (label, body, expected) in cases {
+        assert summary_line(label, body)? == expected
+    }
+
+    let asleep = lines_with(SLEEP, "{\"sleepTimeSeconds\":27120,\"remSleepSeconds\":6000}")?
+    assert asleep[2] == "Sleep         7h 32m" && asleep[3] == "              REM 1h 40m"
+}
+
+test "an HRV status is a lower case word, unless it says there's none" {
+    let cases: Vec<(str, str)> = [
+        ("\"UNBALANCED\"", "62 ms, unbalanced"),
+        ("\"LOW\"", "62 ms, low"),
+        ("\"NONE\"", "62 ms"),
+        ("\"INVALID\"", "62 ms"),
+        ("\"\"", "62 ms"),
+        ("null", "62 ms"),
+        ("\"\\u001b[2J\"", "62 ms, \u{fffd}[2j"),
+    ]
+    for (status, expected) in cases {
+        assert lines_with(HRV, "{\"hrvSummaries\":[{\"lastNightAvg\":62,\"status\":$status}]}")?[4] == "HRV           $expected"
+    }
+}
+
+test "distances are in the account's units" {
+    let ran = day_with([(SETTINGS, 200, "{\"measurementSystem\":\"metric\"}")])?
+    assert ran.out.contains("Steps         8214 of 9000, 6.29 km\n") && ran.out.contains("Distance (km)") && !ran.out.contains("mi")
+}
+
+test "an activity's name can't move the cursor or start a line" {
+    let ran = day_with([(ACTIVITIES, 200, "[${RUN.replace("Morning Run", "a\\u001b[2Jb\\nc")},$RUN]")])?
+    assert ran.code == 0 && !ran.out.contains("\x1b")
+    assert ran.out.contains("  a\u{fffd}[2Jb\u{fffd}c\n") && ran.out.lines().len() == 13
+}
+
+test "one failed request and nothing is printed" {
+    let failures: Vec<(u64, str)> = [(500, "why it failed"), (404, "why it failed"), (200, "<html>")]
+    for path in [SLEEP, HRV, SUMMARY, ACTIVITIES, SETTINGS] {
+        for (status, body) in failures {
+            let ran = day_with([(path.clone(), status, body.clone())])?
+            assert ran.code == 1 && ran.out == "" && ran.err.contains(path)
+        }
+    }
+}
+
+test "every line over the activities fits in 80 columns" {
+    let sleep = "{\"sleepTimeSeconds\":86340,\"sleepScores\":{\"overall\":{\"value\":100}},\"deepSleepSeconds\":86340,\"lightSleepSeconds\":86340,\"remSleepSeconds\":86340,\"awakeSleepSeconds\":86340}"
+    let hrv = "{\"hrvSummaries\":[{\"weeklyAvg\":255,\"lastNightAvg\":255,\"status\":\"UNBALANCED\"}]}"
+    let summary = "{\"restingHeartRate\":255,\"lastSevenDaysAvgRestingHeartRate\":255,\"bodyBatteryMostRecentValue\":100,\"bodyBatteryHighestValue\":100,\"bodyBatteryLowestValue\":100,\"averageStressLevel\":100,\"totalSteps\":1234567,\"dailyStepGoal\":1234567,\"totalDistanceMeters\":9999999}"
+    let ran = day_with([(SLEEP, 200, sleep), (HRV, 200, hrv), (SUMMARY, 200, summary), (ACTIVITIES, 200, "[]"), (SETTINGS, 200, "{\"measurementSystem\":\"metric\"}")])?
+    assert ran.code == 0 && ran.out.contains("awake 23h 59m") && ran.out.contains("1234567 of 1234567, 10000.00 km")
+    for line in ran.out.lines() {
+        assert std.text.str_width(line) <= 80
+    }
+}

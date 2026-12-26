@@ -78,13 +78,7 @@ pub fn search_filters(m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> s
     if from is .Some(first) && to is .Some(last) {
         in_order(m, cmd, first, last)?
     }
-    let filters = ""
-    if from is .Some(first) {
-        filters.push("&startDate=$first")
-    }
-    if to is .Some(last) {
-        filters.push("&endDate=$last")
-    }
+    let filters = date_filters(from, to)
     if text(m, cmd, "search") is .Some(words) && words.trim().is_empty() {
         fail cli.invalid(m, cmd, "search", words, "text to look for", "")
     }
@@ -98,6 +92,17 @@ pub fn search_filters(m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> s
         push_bounds(mut filters, m, cmd, measure)?
     }
     push_sort(mut filters, m, cmd)?
+    filters
+}
+
+pub fn date_filters(from: Option<std.time.Date>, to: Option<std.time.Date>) -> str {
+    let filters = ""
+    if from is .Some(first) {
+        filters.push("&startDate=$first")
+    }
+    if to is .Some(last) {
+        filters.push("&endDate=$last")
+    }
     filters
 }
 

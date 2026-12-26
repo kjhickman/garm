@@ -16,6 +16,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
             .LogIn => log_in()?
             .LogOut => log_out()?
             .Status => show_status()?
+            .Today(date) => show_day(date)?
             .Read(job) => match job.output {
                 .Print => print(job)?
                 .PrintTable(table) => print_table(job, table)?
