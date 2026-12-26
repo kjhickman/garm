@@ -34,16 +34,25 @@ pub fn sign_in() -> Session needs { Transport, std.sys.Clock, std.sys.Env, std.s
     Session { key, token, saved: false }
 }
 
-/// Garmin's answer to a GET of `path`, whatever its status. A token from an earlier run that
-/// Garmin turns down is replaced once.
-pub fn Session.get(mut session: Session, path: str, reply: Reply) -> Response needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let response = send_patiently(authorized(session, path, reply))?
-    if response.status != 401 || !session.saved {
-        return response
+/// Garmin's answers to GETs of `paths`, sent together, whatever their status. If Garmin turns
+/// down a token from an earlier run, the key is traded for a new one and only the requests it
+/// turned down are sent again. That happens once in a run.
+pub fn Session.get_all(mut session: Session, paths: [str], reply: Reply) -> Vec<Result<Response, Failure>> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let answers = send_patiently([authorized(session, path, reply) for path in paths])
+    let refused = places_of(answers, 401)
+    if refused.is_empty() || !session.saved {
+        return answers
     }
-    session.token = new_token(session.key)?
     session.saved = false
-    send_patiently(authorized(session, path, reply))?
+    let again: Vec<Result<Response, Failure>> = match try new_token(session.key) {
+        .Ok(token) => {
+            session.token = token
+            send_patiently([authorized(session, paths[place], reply) for place in refused])
+        }
+        .Err(failure) => [.Err(Failure { message: failure.message.clone() }) for _ in refused]
+    }
+    put_back(mut answers, refused, again)
+    answers
 }
 
 priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
@@ -56,13 +65,13 @@ priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
 
 /// Trades `key` for a token and saves it for the next run.
 priv fn new_token(key: Key) -> std.Redacted<str> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let response = send_patiently(Request {
+    let response = only(send_patiently([Request {
         method: .Post
         path: TOKEN_PATH.clone()
         authorization: std.Redacted.new("ApiKey ${key.secret.expose()}")
         accept: "*/*"
         max_seconds: 30
-    })?
+    }]))?
     let token = std.text.from_utf8_lossy(accept(move response, TOKEN_PATH, key.secret, key.source)?).trim()
     let .Some(expires_at) = expiry(token) else {
         fail Failure { message: "Garmin's answer to the API key wasn't a token" }

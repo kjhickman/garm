@@ -29,25 +29,8 @@ priv struct Exchanges {
 pub layer Transport.Scripted: Transport, Script {
     let state: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { answers: [], by_path: Map.new(), most_days: .None, sent: [] })
 
-    fn send(request: Request) -> Response fails { Failure } {
-        let method = match request.method {
-            .Get => "GET"
-            .Post => "POST"
-        }
-        std.sync.Shared.with_mutex(state) { mut s =>
-            s.sent.push("$method ${request.path} ${request.authorization.expose()}")
-            // The real endpoint answers 406 unless this type is on offer.
-            if request.path.starts_with("/download-service/") && !request.accept.contains("application/x-zip-compressed") {
-                return Response { status: 406, body: std.bytes.Bytes.new() }
-            }
-            if s.by_path.get_view(request.path) is .Some(found) {
-                return Response { status: found.0, body: std.bytes.Bytes.from_vec(std.bytes.of_str(found.1)) }
-            }
-            if s.answers.is_empty() && s.most_days is .Some(most) {
-                return range_answer(request.path, most)
-            }
-            s.answers.remove(0) catch { NotFound { .. } => fail Failure { message: "the script has no answer left" } }
-        }
+    fn send_all(requests: [Request]) -> Vec<Result<Response, Failure>> {
+        std.sync.Shared.with_mutex(state) { mut s => [try answer_to(mut s, request) for request in requests] }
     }
 
     fn answer(status: u64, body: str) {
@@ -71,6 +54,26 @@ pub layer Transport.Scripted: Transport, Script {
     fn sent() -> Vec<str> {
         std.sync.Shared.with_mutex(state) { mut s => s.sent.clone() }
     }
+}
+
+/// Notes `request` and answers it from the script.
+priv fn answer_to(mut s: Exchanges, request: Request) -> Response fails { Failure } {
+    let method = match request.method {
+        .Get => "GET"
+        .Post => "POST"
+    }
+    s.sent.push("$method ${request.path} ${request.authorization.expose()}")
+    // The real endpoint answers 406 unless this type is on offer.
+    if request.path.starts_with("/download-service/") && !request.accept.contains("application/x-zip-compressed") {
+        return Response { status: 406, body: std.bytes.Bytes.new() }
+    }
+    if s.by_path.get_view(request.path) is .Some(found) {
+        return Response { status: found.0, body: std.bytes.Bytes.from_vec(std.bytes.of_str(found.1)) }
+    }
+    if s.answers.is_empty() && s.most_days is .Some(most) {
+        return range_answer(request.path, most)
+    }
+    s.answers.remove(0) catch { NotFound { .. } => fail Failure { message: "the script has no answer left" } }
 }
 
 /// A clock stopped at the start of 1970 UTC. It notes each sleep among the requests, so a test can

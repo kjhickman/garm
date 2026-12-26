@@ -27,23 +27,62 @@ pub struct Response {
 }
 
 pub service Transport {
-    /// Sends `request` once and answers whatever status Garmin gives. Fails when no answer came.
-    fn send(request: Request) -> Response fails { Failure };
+    /// Sends `requests` together, each of them once. Gives each of them, in the same order,
+    /// Garmin's answer whatever its status, or the reason that none came.
+    fn send_all(requests: [Request]) -> Vec<Result<Response, Failure>>;
 }
 
 /// How long a rate limit is worth waiting out. This is the program's patience, not Garmin's limit.
 priv const PATIENCE_SECONDS: u64 = 90
 
-/// Sends `request`, and once more after a wait if Garmin answers that it's rate limited for no
-/// longer than `PATIENCE_SECONDS`.
-pub fn send_patiently(request: Request) -> Response needs { Transport, std.sys.Clock, std.sys.Stdio } fails { Failure } {
-    let response = Transport.send(request)?
-    if response.status == 429 && seconds_to_wait(response.body) is .Some(seconds) && seconds <= PATIENCE_SECONDS {
-        std.sys.Stdio.eprintln("garm: rate limited by Garmin, waiting ${counted(seconds, "second")}")
-        std.sys.Clock.sleep(std.time.seconds(seconds.to_i64()))
-        return Transport.send(request)?
+/// Sends `requests` together. If Garmin answers some of them that they're rate limited, and none
+/// for longer than `PATIENCE_SECONDS`, waits as long as the longest says and sends those once more.
+pub fn send_patiently(requests: [Request]) -> Vec<Result<Response, Failure>> needs { Transport, std.sys.Clock, std.sys.Stdio } {
+    let answers = Transport.send_all(requests)
+    let limited = places_of(answers, 429)
+    let .Some(seconds) = longest_wait(answers, limited) else { return answers }
+    std.sys.Stdio.eprintln("garm: rate limited by Garmin, waiting ${counted(seconds, "second")}")
+    std.sys.Clock.sleep(std.time.seconds(seconds.to_i64()))
+    put_back(mut answers, limited, Transport.send_all([requests[place].clone() for place in limited]))
+    answers
+}
+
+/// The longest wait that the answers at `limited` ask for. `.None` if there are none, or if one
+/// of them asks for more than `PATIENCE_SECONDS` or doesn't say, because then waiting for the
+/// others gains nothing.
+priv fn longest_wait(answers: [Result<Response, Failure>], limited: [u64]) -> Option<u64> {
+    let longest: Option<u64> = .None
+    for place in limited {
+        let .Ok(response) = answers[place] else { return .None }
+        let seconds = seconds_to_wait(response.body)?
+        if seconds > PATIENCE_SECONDS {
+            return .None
+        }
+        longest = .Some(std.num.max(longest ?? 0, seconds))
     }
-    response
+    longest
+}
+
+/// The answer to a group of one request.
+priv fn only(move answers: Vec<Result<Response, Failure>>) -> Response fails { Failure } {
+    let answer = answers.pop() catch {
+        NotFound { .. } => fail Failure { message: "no answer from Garmin" }
+    }
+    answer?
+}
+
+/// Where in `answers` Garmin answered with `status`.
+priv fn places_of(answers: [Result<Response, Failure>], status: u64) -> Vec<u64> {
+    [place for place in 0..answers.len() if answers[place] is .Ok(response) && response.status == status]
+}
+
+/// Puts each of `newer` in `answers`, at the place that `places` gives for it.
+priv fn put_back(mut answers: Vec<Result<Response, Failure>>, places: [u64], move newer: Vec<Result<Response, Failure>>) {
+    let next: u64 = 0
+    for answer in move newer {
+        answers[places[next]] = answer
+        next += 1
+    }
 }
 
 /// How long `body`, from a 429, says to wait, in whole seconds and at least one. `.None` if it
@@ -66,12 +105,30 @@ priv const MOST_BYTES: u64 = http.CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES
 
 /// Blood's own HTTP client, with nothing added that follows a redirect or tries again.
 pub layer Transport.Http: Transport needs { http.Client } {
-    fn send(request: Request) -> Response fails { Failure } {
-        let asked = prepared(request)?
-        let answer = http.Client.execute(asked) catch {
-            error => fail unanswered(request, error)
+    fn send_all(requests: [Request]) -> Vec<Result<Response, Failure>> {
+        let answers: Vec<Result<Response, Failure>> = []
+        let sendable: Vec<http.ClientRequest> = []
+        let places: Vec<u64> = []
+        for request in requests {
+            match try prepared(request) {
+                .Ok(asked) => {
+                    places.push(answers.len())
+                    sendable.push(asked)
+                    answers.push(.Err(Failure { message: "no answer from Garmin" }))
+                }
+                .Err(refusal) => answers.push(.Err(refusal))
+            }
         }
-        Response { status: answer.status.to_u64(), body: std.bytes.Bytes.from_vec(answer.body) }
+        let next: u64 = 0
+        for outcome in move http.Client.execute_all(sendable, sendable.len()) {
+            let request = requests[places[next]]
+            answers[places[next]] = match outcome {
+                .Ok(answer) => .Ok(Response { status: answer.status.to_u64(), body: std.bytes.Bytes.from_vec(answer.body) })
+                .Err(error) => .Err(unanswered(request, error))
+            }
+            next += 1
+        }
+        answers
     }
 }
 

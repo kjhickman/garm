@@ -6,6 +6,11 @@ priv fn request(path: str, authorization: str) -> Request {
     Request { method: .Get, path: path.clone(), authorization: std.Redacted.new(authorization.clone()), accept: "application/json", max_seconds: 30 }
 }
 
+/// The answer to `request`, sent alone.
+priv fn send(request: Request) -> Response needs { Transport } fails { Failure } {
+    only(Transport.send_all([request.clone()]))?
+}
+
 /// Makes Garmin answer every request with `status` and `body`.
 priv fn answer_all(status: u16, body: Vec<u8>) needs { http.ClientStubCtrl } {
     http.ClientStubCtrl.set_default_reply(.Some(.Ok { status, body: body.clone() }))
@@ -14,7 +19,7 @@ priv fn answer_all(status: u16, body: Vec<u8>) needs { http.ClientStubCtrl } {
 test "a request goes to Garmin's host over HTTPS, with its credential and its limits" {
     provide { http.Client.Stub(.empty()), Transport.Http } {
         answer_all(200, b"[1]")
-        let response = Transport.send(request("/x?a=1&b=%20", CREDENTIAL))?
+        let response = send(request("/x?a=1&b=%20", CREDENTIAL))?
         assert response.status == 200 && response.body.into_vec() == b"[1]"
 
         let sent = http.ClientStubCtrl.requests()
@@ -32,7 +37,7 @@ test "a POST has an empty body, and a download gets its two minutes" {
     provide { http.Client.Stub(.empty()), Transport.Http } {
         answer_all(200, b"")
         let exchange = Request { method: .Post, path: "/token", authorization: std.Redacted.new("ApiKey k"), accept: "*/*", max_seconds: 120 }
-        let _ = Transport.send(exchange)?
+        let _ = send(exchange)?
         let sent = http.ClientStubCtrl.requests()
         assert sent[0].method == .Post && sent[0].body.is_empty()
         assert sent[0].headers.get("Accept") == .Some("*/*") && sent[0].headers.len() == 2
@@ -43,13 +48,30 @@ test "a POST has an empty body, and a download gets its two minutes" {
 test "an answer comes back byte for byte, whatever its status" {
     provide { http.Client.Stub(.empty()), Transport.Http } {
         answer_all(200, b"PK\x00\xff\n\n")
-        assert Transport.send(request("/zip", CREDENTIAL))?.body.into_vec() == b"PK\x00\xff\n\n"
+        assert send(request("/zip", CREDENTIAL))?.body.into_vec() == b"PK\x00\xff\n\n"
 
         for status in [204u16, 400, 401, 429, 500] {
             answer_all(status, b"")
-            let empty = Transport.send(request("/x", CREDENTIAL))?
+            let empty = send(request("/x", CREDENTIAL))?
             assert empty.status == status.to_u64() && empty.body.is_empty()
         }
+    }
+}
+
+test "requests sent together each get their own answer, in their order" {
+    provide { http.Client.Stub(.empty()), Transport.Http } {
+        http.ClientStubCtrl.on_get("/a", 200, "first")
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/b" }, .Timeout { phase: .Total })
+        http.ClientStubCtrl.on_get("/d", 404, "last")
+        let answers = Transport.send_all([request("/a", CREDENTIAL), request("/b", CREDENTIAL), request("/c\n", CREDENTIAL), request("/d", CREDENTIAL)])
+        assert answers.len() == 4
+        assert answers[0] is .Ok(first) && first.status == 200 && first.body.view_of() == b"first"
+        assert answers[1] is .Err(silence) && silence.message.contains("within 30 seconds")
+        assert answers[2] is .Err(refusal) && refusal.message.contains("control character")
+        assert answers[3] is .Ok(last) && last.status == 404 && last.body.view_of() == b"last"
+
+        let asked = [sent.url.clone() for sent in http.ClientStubCtrl.requests()]
+        assert asked == ["https://personal.connectapi.garmin.com/a", "https://personal.connectapi.garmin.com/b", "https://personal.connectapi.garmin.com/d"]
     }
 }
 
@@ -61,7 +83,7 @@ test "a redirect is an answer, and isn't followed" {
         for status in [301u16, 302, 303, 307, 308] {
             http.ClientStubCtrl.clear_requests()
             http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/old/$status" }, status, elsewhere.clone(), b"moved"))
-            let response = Transport.send(request("/old/$status", CREDENTIAL))?
+            let response = send(request("/old/$status", CREDENTIAL))?
             assert response.status == status.to_u64() && response.body.into_vec() == b"moved"
             assert http.ClientStubCtrl.requests().len() == 1
         }
@@ -72,14 +94,14 @@ test "a control character is never sent" {
     provide { http.Client.Stub(.empty()), Transport.Http } {
         answer_all(200, b"")
         for bad in ["t\nX-Evil: 1", "t\r", "t\0", "t\x7f", "t\x1b"] {
-            assert (try Transport.send(request("/x", bad))).is_err()
-            assert (try Transport.send(request("/x$bad", CREDENTIAL))).is_err()
+            assert (try send(request("/x", bad))).is_err()
+            assert (try send(request("/x$bad", CREDENTIAL))).is_err()
             let accepts = Request { method: .Get, path: "/x", authorization: std.Redacted.new(CREDENTIAL.clone()), accept: bad.clone(), max_seconds: 30 }
-            assert (try Transport.send(accepts)).is_err()
+            assert (try send(accepts)).is_err()
         }
         assert http.ClientStubCtrl.requests().is_empty()
 
-        let _ = Transport.send(request("/x", CREDENTIAL))?
+        let _ = send(request("/x", CREDENTIAL))?
         assert http.ClientStubCtrl.requests().len() == 1
     }
 }
@@ -88,7 +110,7 @@ test "a control character is never sent" {
 priv fn told(reason: http.RequestError) -> str {
     provide { http.Client.Stub(.empty()), Transport.Http } {
         http.ClientStubCtrl.set_default_reply(.Some(.Err { kind: reason.clone() }))
-        let message = try { let _ = Transport.send(request("/x", CREDENTIAL))?; "" } catch {
+        let message = try { let _ = send(request("/x", CREDENTIAL))?; "" } catch {
             Failure { message } => message
         }
         assert http.ClientStubCtrl.requests().len() == 1

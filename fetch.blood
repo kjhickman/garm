@@ -5,7 +5,7 @@ namespace garm
 pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     match query {
         .Path(path) => {
-            let response = session.get(path, reply)?
+            let response = only(session.get_all([path.clone()], reply))?
             accept(move response, path, session.token, session.key.source)?
         }
         .Range(days) => fetch_days(mut session, days, reply)?
@@ -22,7 +22,7 @@ priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.
     while done < days.count {
         size = std.num.min(size, days.count - done)
         let path = days.path_of(done, size)
-        let response = session.get(path, reply)?
+        let response = only(session.get_all([path.clone()], reply))?
         if response.status == 400 && size > 1 {
             size -= size / 2
             continue
