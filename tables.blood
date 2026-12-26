@@ -1,0 +1,178 @@
+/// Garmin's answers as tables for a person to read.
+namespace garmin
+
+/// What a column holds, in the unit Garmin sends. It decides how the column is written.
+@derive(Copy)
+pub enum Kind {
+    Text
+    /// `YYYY-MM-DD HH:MM:SS`, shown to the minute.
+    Moment
+    /// A number, shown without decimals.
+    Whole
+    /// Seconds.
+    Duration
+    /// Meters.
+    Distance
+    /// Grams.
+    Weight
+}
+
+pub struct Column {
+    pub heading: str
+    /// Where a row keeps the value, as keys joined by dots.
+    pub field: str
+    pub kind: Kind
+}
+
+pub struct Table {
+    /// Where the answer keeps its list of rows, as keys joined by dots. Empty if it is the list.
+    pub rows: str = ""
+    pub columns: Vec<Column>
+}
+
+/// The units a Garmin account is set to.
+@derive(Copy)
+pub enum Units {
+    Metric
+    Statute
+}
+
+priv struct Unit {
+    name: str
+    /// How many of Garmin's meters or grams make one.
+    size: f64
+    decimals: u64
+}
+
+priv fn unit(kind: Kind, units: Units) -> Option<Unit> {
+    match kind {
+        .Distance => .Some(match units {
+            .Metric => Unit { name: "km", size: 1000.0, decimals: 2 }
+            .Statute => Unit { name: "mi", size: 1609.344, decimals: 2 }
+        })
+        .Weight => .Some(match units {
+            .Metric => Unit { name: "kg", size: 1000.0, decimals: 1 }
+            .Statute => Unit { name: "lb", size: 453.59237, decimals: 1 }
+        })
+        .Text | .Moment | .Whole | .Duration => .None
+    }
+}
+
+/// Whether `table` looks different from one account's units to another's.
+pub fn has_units(table: Table) -> bool {
+    table.columns.any({ column => unit(column.kind, .Metric).is_some() })
+}
+
+/// The units chosen in `settings`, Garmin's answer about the user's profile.
+pub fn units_from(settings: [u8]) -> Units fails { Failure } {
+    let profile = parse_json(settings, PROFILE_SETTINGS)?
+    let system = if value_at(profile, "measurementSystem") is .Some(value) { value.as_str() ?? "" } else { "" }
+    match system {
+        "metric" => .Metric
+        "statute_us" | "statute_uk" => .Statute
+        _ => fail Failure { message: "can't tell which units your Garmin account uses (measurementSystem is \"${printable(system)}\"). Leave out --table to get the JSON" }
+    }
+}
+
+pub fn parse_json(body: [u8], path: str) -> std.json.Value fails { Failure } {
+    try { std.json.Value.parse_bytes(body)? } catch {
+        std.json.Bad { .. } => fail Failure { message: "Garmin's answer for $path isn't JSON" }
+    }
+}
+
+/// The list of rows in `answer`, Garmin's answer for `path`.
+pub fn rows_in(answer: std.json.Value, table: Table, path: str) -> [std.json.Value] from { answer } fails { Failure } {
+    if value_at(answer, table.rows) is .Some(found) && found is .List(items) && items.view_of().all({ row => row.is_object() }) {
+        return items.view_of()
+    }
+    fail Failure { message: "Garmin's answer for $path doesn't have the rows a table needs. Leave out --table to see it" }
+}
+
+/// What `value` keeps under `field`, keys joined by dots. An empty `field` is `value` itself.
+priv fn value_at(value: std.json.Value, field: str) -> Option<view std.json.Value> from { value } {
+    let found: view std.json.Value = value
+    if !field.is_empty() {
+        for key in field.split(".") {
+            found = found.get_view(key)?
+        }
+    }
+    .Some(found)
+}
+
+/// `rows` under their headings, a line each, in the order they came.
+pub fn render(table: Table, rows: [std.json.Value], units: Units) -> str {
+    let grid: Vec<Vec<str>> = [[heading(column, units) for column in table.columns]]
+    for row in rows {
+        grid.push([cell(row, column, units) ?? "-" for column in table.columns])
+    }
+    let widths: Vec<u64> = [0 for _ in table.columns]
+    for line in grid {
+        for i in 0..widths.len() {
+            widths[i] = std.num.max(widths[i], std.text.str_width(line[i]))
+        }
+    }
+    let out = ""
+    for line in grid {
+        for i in 0..widths.len() {
+            let gap = " ".repeat(widths[i] - std.text.str_width(line[i]))
+            if i > 0 {
+                out.push("  ")
+            }
+            if !(table.columns[i].kind is .Text | .Moment) {
+                out.push("$gap${line[i]}")
+            } else if i + 1 < widths.len() {
+                out.push("${line[i]}$gap")
+            } else {
+                out.push(line[i])
+            }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn heading(column: Column, units: Units) -> str {
+    match unit(column.kind, units) {
+        .Some(shown) => "${column.heading} (${shown.name})"
+        .None => column.heading.clone()
+    }
+}
+
+/// `row`'s value for `column`, or `.None` if it's missing or isn't what the column holds.
+priv fn cell(row: std.json.Value, column: Column, units: Units) -> Option<str> {
+    let value = value_at(row, column.field)?
+    match column.kind {
+        .Text | .Moment => {
+            let text = printable(value.as_str()?).trim()
+            let end = if column.kind is .Moment { text.floor_char_boundary("YYYY-MM-DD HH:MM".len()) } else { text.len() }
+            if end == 0 { .None } else { .Some(text[0..end].clone()) }
+        }
+        .Whole => .Some(std.text.fmt_f64_fixed(value.as_f64()?, 0))
+        .Duration => duration(value.as_f64()?)
+        .Distance | .Weight => {
+            let shown = unit(column.kind, units)?
+            .Some(std.text.fmt_f64_fixed(value.as_f64()? / shown.size, shown.decimals))
+        }
+    }
+}
+
+/// `seconds` to the nearest minute, such as `7h 32m` or `55m`.
+priv fn duration(seconds: f64) -> Option<str> {
+    if seconds < 0.0 {
+        return .None
+    }
+    let minutes = std.f64.round(seconds / 60.0)
+    let hours = std.f64.floor(minutes / 60.0)
+    let rest = "${std.text.fmt_f64_fixed(minutes - hours * 60.0, 0)}m"
+    .Some(if hours > 0.0 { "${std.text.fmt_f64_fixed(hours, 0)}h $rest" } else { rest })
+}
+
+/// `text` with every control character replaced, so it can't move the cursor, start a new line
+/// or change the terminal's settings.
+priv fn printable(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        std.text.push_scalar(mut out, if c < 0x20 || (c >= 0x7f && c < 0xa0) { 0xfffd } else { c })
+    }
+    out
+}

@@ -31,16 +31,49 @@ pub struct Endpoint {
     pub params: Params
     pub path: str
     pub reply: Reply = .Json
+    /// What `--table` prints. `.None` if the command doesn't offer it.
+    pub table: Option<Table> = .None
 }
+
+pub const PROFILE_SETTINGS: str = "/userprofile-service/userprofile/settings"
 
 /// Every command, by topic, in the order the help lists them. A new endpoint is a new row.
 pub fn endpoints() -> Vec<Endpoint> {
     [
         Endpoint { name: "daily-summary", help: "One day's totals, such as steps, calories, heart rate and stress", params: .Day, path: "/usersummary-service/usersummary/daily?calendarDate={date}" },
-        Endpoint { name: "daily-summaries", help: "Totals for each day in a range, grouped by topic", params: .Range, path: "/usersummary-service/v2/dailysummaries?startDate={from}&endDate={to}" },
-        Endpoint { name: "steps", help: "Daily steps", params: .Range, path: "/usersummary-service/stats/steps/daily/{from}/{to}" },
+        Endpoint { name: "daily-summaries", help: "Totals for each day in a range, grouped by topic", params: .Range, path: "/usersummary-service/v2/dailysummaries?startDate={from}&endDate={to}", table: .Some(Table {
+            rows: "data"
+            columns: [
+                Column { heading: "Date", field: "calendarDate", kind: .Text },
+                Column { heading: "Steps", field: "movement.steps.value", kind: .Whole },
+                Column { heading: "Distance", field: "movement.steps.distanceInMeters", kind: .Distance },
+                Column { heading: "Calories", field: "calories.burnedTotal", kind: .Whole },
+                Column { heading: "Resting HR", field: "heartRate.restingValue", kind: .Whole },
+                Column { heading: "Stress", field: "stress.avgLevel", kind: .Whole },
+                Column { heading: "BB high", field: "bodyBattery.maxValue", kind: .Whole },
+                Column { heading: "BB low", field: "bodyBattery.minValue", kind: .Whole },
+            ]
+        }) },
+        Endpoint { name: "steps", help: "Daily steps", params: .Range, path: "/usersummary-service/stats/steps/daily/{from}/{to}", table: .Some(Table {
+            columns: [
+                Column { heading: "Date", field: "calendarDate", kind: .Text },
+                Column { heading: "Steps", field: "totalSteps", kind: .Whole },
+                Column { heading: "Goal", field: "stepGoal", kind: .Whole },
+                Column { heading: "Distance", field: "totalDistance", kind: .Distance },
+            ]
+        }) },
 
-        Endpoint { name: "activities", help: "Search your activities, newest first", params: .Search, path: "/activitylist-service/activities/search/activities?start={start}&limit={limit}{filters}" },
+        Endpoint { name: "activities", help: "Search your activities, newest first", params: .Search, path: "/activitylist-service/activities/search/activities?start={start}&limit={limit}{filters}", table: .Some(Table {
+            columns: [
+                Column { heading: "Start", field: "startTimeLocal", kind: .Moment },
+                Column { heading: "ID", field: "activityId", kind: .Whole },
+                Column { heading: "Type", field: "activityType.typeKey", kind: .Text },
+                Column { heading: "Distance", field: "distance", kind: .Distance },
+                Column { heading: "Time", field: "duration", kind: .Duration },
+                Column { heading: "Avg HR", field: "averageHR", kind: .Whole },
+                Column { heading: "Name", field: "activityName", kind: .Text },
+            ]
+        }) },
         Endpoint { name: "activity", help: "One activity's details", params: .Activity, path: "/activity-service/activity/{id}" },
         Endpoint { name: "activity-workouts", help: "Workouts linked to an activity", params: .Activity, path: "/activity-service/activity/{id}/workouts" },
         Endpoint { name: "activity-download", help: "Save an activity's original file as a ZIP", params: .Activity, path: "/download-service/files/activity/{id}", reply: .Zip },
@@ -48,28 +81,72 @@ pub fn endpoints() -> Vec<Endpoint> {
         Endpoint { name: "wellness-activity-summaries", help: "Wellness activity summaries", params: .Range, path: "/wellnessactivity-service/activity/summary/range/{from}/{to}" },
 
         Endpoint { name: "sleep", help: "Sleep for a day", params: .Day, path: "/sleep-service/sleep/dailySleep?date={date}" },
-        Endpoint { name: "sleep-summaries", help: "The same as `sleep`, for each day in a range", params: .Range, path: "/sleep-service/sleep/dailySleepSummariesByDate?startDate={from}&endDate={to}" },
+        Endpoint { name: "sleep-summaries", help: "The same as `sleep`, for each day in a range", params: .Range, path: "/sleep-service/sleep/dailySleepSummariesByDate?startDate={from}&endDate={to}", table: .Some(Table {
+            columns: [
+                Column { heading: "Date", field: "calendarDate", kind: .Text },
+                Column { heading: "Score", field: "sleepScores.overall.value", kind: .Whole },
+                Column { heading: "Asleep", field: "sleepTimeSeconds", kind: .Duration },
+                Column { heading: "Deep", field: "deepSleepSeconds", kind: .Duration },
+                Column { heading: "Light", field: "lightSleepSeconds", kind: .Duration },
+                Column { heading: "REM", field: "remSleepSeconds", kind: .Duration },
+                Column { heading: "Awake", field: "awakeSleepSeconds", kind: .Duration },
+            ]
+        }) },
 
         Endpoint { name: "heart-rate", help: "Heart rate for a day", params: .Day, path: "/wellness-service/wellness/dailyHeartRate?date={date}" },
         Endpoint { name: "heart-rate-zones", help: "Your heart rate zones", params: .Fixed, path: "/biometric-service/heartRateZones/v2" },
         Endpoint { name: "hrv", help: "Heart rate variability for a day, with every reading", params: .Day, path: "/hrv-service/hrv/{date}" },
-        Endpoint { name: "hrv-summaries", help: "Heart rate variability for each day in a range, without the readings", params: .Range, path: "/hrv-service/hrv/daily/{from}/{to}" },
+        Endpoint { name: "hrv-summaries", help: "Heart rate variability for each day in a range, without the readings", params: .Range, path: "/hrv-service/hrv/daily/{from}/{to}", table: .Some(Table {
+            rows: "hrvSummaries"
+            columns: [
+                Column { heading: "Date", field: "calendarDate", kind: .Text },
+                Column { heading: "Avg ms", field: "lastNightAvg", kind: .Whole },
+                Column { heading: "5m high ms", field: "lastNight5MinHigh", kind: .Whole },
+                Column { heading: "7-day ms", field: "weeklyAvg", kind: .Whole },
+                Column { heading: "Base low ms", field: "baseline.balancedLow", kind: .Whole },
+                Column { heading: "Base high ms", field: "baseline.balancedUpper", kind: .Whole },
+                Column { heading: "Status", field: "status", kind: .Text },
+            ]
+        }) },
 
-        Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/wellness/bodyBattery/reports/daily?startDate={from}&endDate={to}" },
-        Endpoint { name: "stress", help: "Daily stress", params: .Range, path: "/usersummary-service/stats/stress/daily/{from}/{to}" },
+        Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/wellness/bodyBattery/reports/daily?startDate={from}&endDate={to}", table: .Some(Table {
+            columns: [
+                Column { heading: "Date", field: "date", kind: .Text },
+                Column { heading: "Charged", field: "charged", kind: .Whole },
+                Column { heading: "Drained", field: "drained", kind: .Whole },
+            ]
+        }) },
+        Endpoint { name: "stress", help: "Daily stress", params: .Range, path: "/usersummary-service/stats/stress/daily/{from}/{to}", table: .Some(Table {
+            columns: [
+                Column { heading: "Date", field: "calendarDate", kind: .Text },
+                Column { heading: "Average", field: "values.overallStressLevel", kind: .Whole },
+                Column { heading: "High", field: "values.highStressDuration", kind: .Duration },
+                Column { heading: "Medium", field: "values.mediumStressDuration", kind: .Duration },
+                Column { heading: "Low", field: "values.lowStressDuration", kind: .Duration },
+                Column { heading: "Rest", field: "values.restStressDuration", kind: .Duration },
+            ]
+        }) },
         Endpoint { name: "spo2", help: "Blood oxygen and acclimation for a day", params: .Day, path: "/wellness-service/wellness/daily/spo2acclimation/{date}" },
         Endpoint { name: "vo2-max", help: "Daily VO2 max", params: .Range, path: "/metrics-service/metrics/maxmet/daily/{from}/{to}" },
         Endpoint { name: "fitness-age", help: "Fitness age for a day", params: .Day, path: "/fitnessage-service/fitnessage/v2/{date}" },
 
         Endpoint { name: "food-logs", help: "Nutrition food logs for a day", params: .Day, path: "/nutrition-service/food/logs/{date}" },
         Endpoint { name: "hydration", help: "Daily hydration", params: .Range, path: "/usersummary-service/stats/hydration/daily/{from}/{to}" },
-        Endpoint { name: "weight-measurements", help: "Weight measurements", params: .Range, path: "/weight-service/weight/range/{from}/{to}?includeAll=true" },
+        Endpoint { name: "weight-measurements", help: "Weight measurements", params: .Range, path: "/weight-service/weight/range/{from}/{to}?includeAll=true", table: .Some(Table {
+            rows: "dailyWeightSummaries"
+            columns: [
+                Column { heading: "Date", field: "summaryDate", kind: .Text },
+                Column { heading: "Weight", field: "latestWeight.weight", kind: .Weight },
+                Column { heading: "Lowest", field: "minWeight", kind: .Weight },
+                Column { heading: "Highest", field: "maxWeight", kind: .Weight },
+            ]
+        }) },
         Endpoint { name: "effective-weight-goals", help: "Weight goals in effect", params: .Range, path: "/goal-service/goal/user/effective/weightgoal/{from}/{to}" },
 
         Endpoint { name: "menstrual-cycle-summary", help: "Menstrual cycle summary for a day", params: .Day, path: "/periodichealth-service/menstrualcycle/summary/{date}" },
         Endpoint { name: "menstrual-cycle-day-view", help: "Menstrual cycle day view", params: .DayAndToday, path: "/periodichealth-service/menstrualcycle/dayview/{date}?todayDate={today}" },
 
-        Endpoint { name: "profile-settings", help: "Your profile settings", params: .Fixed, path: "/userprofile-service/userprofile/settings" },
+        Endpoint { name: "profile-settings", help: "Your profile settings", params: .Fixed, path: PROFILE_SETTINGS.clone() },
 
         Endpoint { name: "get", help: "Any other GET endpoint", params: .Path, path: "{path}" },
     ]
@@ -78,6 +155,7 @@ pub fn endpoints() -> Vec<Endpoint> {
 /// Where an answer goes.
 pub enum Output {
     Print
+    PrintTable(Table)
     Save { file: str, overwrite: bool }
 }
 
@@ -95,7 +173,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Job fails { cli.Usage } {
     let .Some(i) = rows.find_index({ row => row.name == m.spec.command_name(cmd) }) else {
         fail cli.refuse("garmin: no command given")
     }
-    Job { path: fill(rows[i], m, cmd, today)?, output: output(rows[i].reply, m, cmd)? }
+    Job { path: fill(rows[i], m, cmd, today)?, output: output(rows[i], m, cmd)? }
 }
 
 priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
@@ -124,6 +202,12 @@ priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
             let _ = cli.arg(mut s, cmd, "force", .Flag, cli.Attrs {
                 role: .Flag { long: "force" }
                 help: "Replace the file if it exists"
+            })
+        }
+        if row.table is .Some(_) {
+            let _ = cli.arg(mut s, cmd, "table", .Flag, cli.Attrs {
+                role: .Flag { long: "table" }
+                help: "Print a table instead of JSON"
             })
         }
     }
@@ -215,8 +299,11 @@ priv fn is_path(path: str) -> bool {
         && std.bytes.of_str(path).all({ b => b > ' ' && b < 127 && b != '"' && b != '\\' })
 }
 
-priv fn output(reply: Reply, m: cli.Matches, cmd: cli.CmdId) -> Output fails { cli.Usage } {
-    match reply {
+priv fn output(row: Endpoint, m: cli.Matches, cmd: cli.CmdId) -> Output fails { cli.Usage } {
+    if row.table is .Some(table) && cli.count_hits(m, cmd, "table") > 0 {
+        return .PrintTable(table.clone())
+    }
+    match row.reply {
         .Json => .Print
         .Zip => .Save {
             file: text(m, cmd, "output") ?? "activity-${number(m, cmd, "id")? ?? 0}.zip"

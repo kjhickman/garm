@@ -12,6 +12,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
         let job = parse(args, std.time.local(std.sys.Clock.wall())?.date)?
         match job.output {
             .Print => print(job)?
+            .PrintTable(table) => print_table(job, table)?
             .Save { file, overwrite } => save(job, file, overwrite)?
         }
         0
@@ -34,6 +35,27 @@ priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.F
         body.push_byte('\n')
         std.sys.Stdio.write_out(body)?
     }
+}
+
+priv const NO_ROWS: str = "garmin: Garmin has nothing to show for this"
+
+priv fn print_table(job: Job, table: Table) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+    let key = find_key()?
+    let body = fetch(job, key)?
+    if body.is_empty() {
+        return std.sys.Stdio.eprintln(NO_ROWS)
+    }
+    let answer = parse_json(body, job.path)?
+    let rows = rows_in(answer, table, job.path)?
+    if rows.is_empty() {
+        return std.sys.Stdio.eprintln(NO_ROWS)
+    }
+    let units: Units = if has_units(table) {
+        units_from(fetch(Job { path: PROFILE_SETTINGS.clone(), output: .Print }, key)?)?
+    } else {
+        .Metric
+    }
+    std.sys.Stdio.write_out(render(table, rows, units))?
 }
 
 priv fn save(job: Job, file: str, overwrite: bool) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {

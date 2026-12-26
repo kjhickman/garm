@@ -48,7 +48,7 @@ pub fn fetch(job: Job, key: std.Redacted<str>) -> std.bytes.Bytes needs { Transp
 
 priv fn authorized(job: Job, token: str) -> Request {
     let (accept, max_seconds): (str, u64) = match job.output {
-        .Print => ("application/json", 30)
+        .Print | .PrintTable(_) => ("application/json", 30)
         .Save { .. } => ("application/zip, application/x-zip-compressed, application/octet-stream", 120)
     }
     Request { method: .Get, path: job.path.clone(), authorization: std.Redacted.new("Bearer $token"), accept, max_seconds }
@@ -122,7 +122,7 @@ priv fn saved_token(key_sha256: str) -> Option<str> needs { std.sys.Clock, std.s
 }
 
 /// Saves `saved` where only this user can read it. Going without a cache costs one request per
-/// run, so failing here only warns.
+/// `fetch`, so failing here only warns.
 priv fn save_token(saved: SavedToken) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let .Some(path) = cache_path() else {
         return std.sys.Stdio.eprintln("garmin: warning: no HOME or XDG_CACHE_HOME, so the token wasn't saved")

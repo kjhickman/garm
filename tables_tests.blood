@@ -1,0 +1,210 @@
+namespace garmin
+
+priv const MILES: str = "{\"id\":1,\"measurementSystem\":\"statute_us\"}"
+
+priv const SETTINGS_REQUEST: str = "GET /userprofile-service/userprofile/settings "
+
+priv struct Ran {
+    code: u8
+    out: str
+    err: str
+    /// What Garmin was asked for, without the exchange of the key.
+    sent: Vec<str>
+}
+
+/// Runs `args` against a Garmin that answers with `bodies`, in order.
+priv fn ran(args: Vec<str>, bodies: Vec<str>) -> Ran fails { std.Malformed } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set(KEY_NAME, KEY)
+        Script.answer(200, token(2_000_000_000))
+        for body in bodies {
+            Script.answer(200, body)
+        }
+        let code = run(args)
+        let sent = Script.sent()
+        Ran {
+            code
+            out: std.sys.Stdio.Capture.stdout_text()?
+            err: std.sys.Stdio.Capture.stderr_text()?
+            sent: if sent.is_empty() { sent } else { sent.slice(1, sent.len()) }
+        }
+    }
+}
+
+/// What `command --table` prints for `body` on an account set to miles and pounds.
+priv fn table_of(command: str, body: str) -> Vec<str> fails { std.Malformed } {
+    let shown = ran([command.clone(), "--table"], [body.clone(), MILES.clone()])?
+    assert shown.code == 0 && shown.err == "" && shown.out.ends_with("\n")
+    shown.out.lines()
+}
+
+priv const STEPS: str = "[{\"calendarDate\":\"2026-03-01\",\"totalSteps\":12345,\"totalDistance\":160934.4,\"stepGoal\":8000},{\"calendarDate\":\"2026-03-02\",\"totalSteps\":950,\"totalDistance\":804.672,\"stepGoal\":8050}]"
+
+priv const WEIGHTS: str = "{\"dailyWeightSummaries\":[{\"summaryDate\":\"2026-03-01\",\"minWeight\":80000,\"maxWeight\":81500.0,\"latestWeight\":{\"weight\":80250.0}}],\"totalAverage\":{}}"
+
+test "a table is in miles and pounds, or kilometers and kilograms, as the account says" {
+    let cases: Vec<(str, str, str, str)> = [
+        ("steps", STEPS, "statute_us", "Date        Steps  Goal  Distance (mi)\n2026-03-01  12345  8000         100.00\n2026-03-02    950  8050           0.50\n"),
+        ("steps", STEPS, "statute_uk", "Date        Steps  Goal  Distance (mi)\n2026-03-01  12345  8000         100.00\n2026-03-02    950  8050           0.50\n"),
+        ("steps", STEPS, "metric", "Date        Steps  Goal  Distance (km)\n2026-03-01  12345  8000         160.93\n2026-03-02    950  8050           0.80\n"),
+        ("weight-measurements", WEIGHTS, "statute_us", "Date        Weight (lb)  Lowest (lb)  Highest (lb)\n2026-03-01        176.9        176.4         179.7\n"),
+        ("weight-measurements", WEIGHTS, "metric", "Date        Weight (kg)  Lowest (kg)  Highest (kg)\n2026-03-01         80.3         80.0          81.5\n"),
+    ]
+    for (command, body, system, expected) in cases {
+        let shown = ran([command.clone(), "--table"], [body.clone(), "{\"measurementSystem\":\"$system\"}"])?
+        assert shown.code == 0 && shown.err == ""
+        assert shown.out == expected
+        assert shown.sent.len() == 2 && shown.sent[1].starts_with(SETTINGS_REQUEST)
+    }
+}
+
+/// An answer for each command with a table, and the table it makes.
+priv fn samples() -> Vec<(str, str, Vec<str>)> {
+    [
+        ("daily-summaries", "{\"data\":[{\"calendarDate\":\"2026-03-01\",\"movement\":{\"steps\":{\"value\":10432,\"distanceInMeters\":8046.72}},\"calories\":{\"burnedTotal\":2410.4},\"heartRate\":{\"restingValue\":52},\"stress\":{\"avgLevel\":28},\"bodyBattery\":{\"minValue\":21,\"maxValue\":88}}]}", [
+            "Date        Steps  Distance (mi)  Calories  Resting HR  Stress  BB high  BB low",
+            "2026-03-01  10432           5.00      2410          52      28       88      21",
+        ]),
+        ("steps", STEPS, [
+            "Date        Steps  Goal  Distance (mi)",
+            "2026-03-01  12345  8000         100.00",
+            "2026-03-02    950  8050           0.50",
+        ]),
+        ("activities", "[{\"activityId\":12345678901,\"activityName\":\"Morning Run\",\"startTimeLocal\":\"2026-03-01 07:05:59\",\"activityType\":{\"typeId\":1,\"typeKey\":\"running\"},\"distance\":5000.0,\"duration\":1830.25,\"averageHR\":147.0}]", [
+            "Start                      ID  Type     Distance (mi)  Time  Avg HR  Name",
+            "2026-03-01 07:05  12345678901  running           3.11   31m     147  Morning Run",
+        ]),
+        ("sleep-summaries", "[{\"calendarDate\":\"2026-03-01\",\"sleepScores\":{\"overall\":{\"value\":81}},\"sleepTimeSeconds\":27120,\"deepSleepSeconds\":5400,\"lightSleepSeconds\":15600,\"remSleepSeconds\":6120,\"awakeSleepSeconds\":660}]", [
+            "Date        Score  Asleep    Deep   Light     REM  Awake",
+            "2026-03-01     81  7h 32m  1h 30m  4h 20m  1h 42m    11m",
+        ]),
+        ("hrv-summaries", "{\"hrvSummaries\":[{\"calendarDate\":\"2026-03-01\",\"weeklyAvg\":48,\"lastNightAvg\":51,\"lastNight5MinHigh\":74,\"baseline\":{\"lowUpper\":40,\"balancedLow\":43,\"balancedUpper\":57},\"status\":\"UNBALANCED\"}]}", [
+            "Date        Avg ms  5m high ms  7-day ms  Base low ms  Base high ms  Status",
+            "2026-03-01      51          74        48           43            57  UNBALANCED",
+        ]),
+        ("body-battery", "[{\"date\":\"2026-03-01\",\"charged\":64,\"drained\":71}]", [
+            "Date        Charged  Drained",
+            "2026-03-01       64       71",
+        ]),
+        ("stress", "[{\"calendarDate\":\"2026-03-01\",\"values\":{\"overallStressLevel\":31,\"restStressDuration\":28800,\"lowStressDuration\":14400,\"mediumStressDuration\":5460,\"highStressDuration\":1200}}]", [
+            "Date        Average  High  Medium    Low   Rest",
+            "2026-03-01       31   20m  1h 31m  4h 0m  8h 0m",
+        ]),
+        ("weight-measurements", WEIGHTS, [
+            "Date        Weight (lb)  Lowest (lb)  Highest (lb)",
+            "2026-03-01        176.9        176.4         179.7",
+        ]),
+    ]
+}
+
+test "every table is filled from the answer its command gets" {
+    let shown = samples()
+    assert [name.clone() for (name, _, _) in shown] == [row.name.clone() for row in endpoints() if row.table.is_some()]
+    for (command, body, expected) in shown {
+        assert table_of(command, body)? == expected
+    }
+}
+
+test "only a table with a distance or a weight asks for the account's units" {
+    let without = ran(["body-battery", "--table"], ["[{\"date\":\"2026-03-01\",\"charged\":64,\"drained\":71}]"])?
+    assert without.code == 0 && without.sent.len() == 1
+    let json = ran(["steps"], [STEPS])?
+    assert json.code == 0 && json.sent.len() == 1
+    assert json.out == "$STEPS\n"
+}
+
+test "a value that's missing, null or of another type is a dash" {
+    let body = "{\"hrvSummaries\":[{\"calendarDate\":\"2026-03-01\",\"weeklyAvg\":48,\"lastNightAvg\":null,\"lastNight5MinHigh\":\"74\",\"baseline\":null,\"status\":7},{\"calendarDate\":\"2026-03-02\",\"lastNightAvg\":[1],\"baseline\":{\"balancedLow\":43},\"status\":\"\"}]}"
+    assert table_of("hrv-summaries", body)? == [
+        "Date        Avg ms  5m high ms  7-day ms  Base low ms  Base high ms  Status",
+        "2026-03-01       -           -        48            -             -  -",
+        "2026-03-02       -           -         -           43             -  -",
+    ]
+}
+
+test "columns line up by the cells a terminal gives each character" {
+    let activity = "\"activityId\":1,\"startTimeLocal\":\"2026-03-01 07:05:00\",\"distance\":null,\"duration\":60,\"averageHR\":99"
+    let body = "[{$activity,\"activityType\":{\"typeKey\":\"散歩🏃\"},\"activityName\":\"朝の散歩 \"},{$activity,\"activityType\":{\"typeKey\":\"café\"},\"activityName\":\"🏃‍♀️ Run\"}]"
+    assert table_of("activities", body)? == [
+        "Start             ID  Type    Distance (mi)  Time  Avg HR  Name",
+        "2026-03-01 07:05   1  散歩🏃              -    1m      99  朝の散歩",
+        "2026-03-01 07:05   1  café                -    1m      99  🏃‍♀️ Run",
+    ]
+}
+
+test "control characters never reach the terminal" {
+    let body = "[{\"activityName\":\"a\\u001b[2Jb\\nc\\td\\u007fe\\u009bf\\r\\u0000g\",\"startTimeLocal\":\"\\u001b[31m\"}]"
+    let shown = ran(["activities", "--table"], [body, MILES])?
+    assert shown.code == 0
+    assert shown.out.lines().len() == 2
+    assert shown.out.ends_with("a\u{fffd}[2Jb\u{fffd}c\u{fffd}d\u{fffd}e\u{fffd}f\u{fffd}\u{fffd}g\n")
+    for c in shown.out.chars() {
+        assert c == '\n' || (c >= 0x20 && c < 0x7f) || c >= 0xa0
+    }
+
+    let odd = ran(["steps", "--table"], [STEPS, "{\"measurementSystem\":\"\\u001b[2J\"}"])?
+    assert odd.code == 1 && !odd.err.contains("\x1b")
+}
+
+test "durations round to the nearest minute, and 60 minutes is an hour" {
+    let cases: Vec<(str, str)> = [
+        ("0", "0m"),
+        ("29.9", "0m"),
+        ("30", "1m"),
+        ("3300", "55m"),
+        ("3569.9", "59m"),
+        ("3570", "1h 0m"),
+        ("25169", "6h 59m"),
+        ("25170", "7h 0m"),
+        ("25199.999", "7h 0m"),
+        ("360000", "100h 0m"),
+        ("-60", "-"),
+    ]
+    for (seconds, expected) in cases {
+        let lines = table_of("sleep-summaries", "[{\"calendarDate\":\"2026-03-01\",\"awakeSleepSeconds\":$seconds}]")?
+        assert lines[1].ends_with("  $expected")
+    }
+}
+
+test "no rows is a note, not a table" {
+    let nothing: Vec<(str, str)> = [("steps", ""), ("steps", "[]"), ("weight-measurements", "{\"dailyWeightSummaries\":[]}")]
+    for (command, body) in nothing {
+        let shown = ran([command.clone(), "--table"], [body.clone()])?
+        assert shown.code == 0 && shown.out == "" && shown.err != ""
+    }
+}
+
+test "an answer that isn't a list of rows is an error" {
+    let wrong: Vec<(str, str)> = [
+        ("steps", "<html>"),
+        ("steps", "[{}"),
+        ("steps", "{}"),
+        ("steps", "[1]"),
+        ("weight-measurements", "[]"),
+        ("weight-measurements", "{}"),
+        ("weight-measurements", "{\"dailyWeightSummaries\":{}}"),
+    ]
+    for (command, body) in wrong {
+        let shown = ran([command.clone(), "--table"], [body.clone(), MILES])?
+        assert shown.code == 1 && shown.out == ""
+        assert shown.err.contains("-service/")
+    }
+}
+
+test "without units it understands, a table isn't printed" {
+    for settings in ["{\"measurementSystem\":\"furlongs\"}", "{\"measurementSystem\":null}", "{}", "[]", "", "<html>"] {
+        let shown = ran(["steps", "--table"], [STEPS, settings.clone()])?
+        assert shown.code == 1 && shown.out == "" && shown.err != ""
+    }
+}
+
+test "--table is refused by commands without a table" {
+    let commands: Vec<Vec<str>> = [["sleep"], ["profile-settings"], ["activity", "42"], ["activity-download", "42"], ["get", "/x"]]
+    for command in commands {
+        let args = command.clone()
+        args.push("--table")
+        let shown = ran(args, [])?
+        assert shown.code == 2 && shown.out == "" && shown.sent.is_empty()
+    }
+}
