@@ -2,7 +2,7 @@
 namespace garmin
 
 /// The body of Garmin's answer to `query`.
-pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     match query {
         .Path(path) => {
             let response = session.get(path, reply)?
@@ -15,7 +15,7 @@ pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Byte
 /// Garmin refuses a range it finds too long with a 400 that gives neither the reason nor the
 /// length it would accept. So a 400 halves the days asked for until Garmin agrees or a single day
 /// is refused, and the answers are joined into one list.
-priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let joined = std.bytes.Bytes.from_vec(b"[")
     let size = days.count
     let done: u64 = 0

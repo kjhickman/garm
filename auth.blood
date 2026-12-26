@@ -54,14 +54,14 @@ pub fn sign_in() -> Session needs { Transport, std.sys.Clock, std.sys.Env, std.s
 
 /// Garmin's answer to a GET of `path`, whatever its status. A token from an earlier run that
 /// Garmin turns down is replaced once.
-pub fn Session.get(mut session: Session, path: str, reply: Reply) -> Response needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let response = Transport.send(authorized(session, path, reply))?
+pub fn Session.get(mut session: Session, path: str, reply: Reply) -> Response needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let response = send_patiently(authorized(session, path, reply))?
     if response.status != 401 || !session.saved {
         return response
     }
     session.token = new_token(session.key)?
     session.saved = false
-    Transport.send(authorized(session, path, reply))?
+    send_patiently(authorized(session, path, reply))?
 }
 
 priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
@@ -73,8 +73,8 @@ priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
 }
 
 /// Trades `key` for a token and saves it for the next run.
-priv fn new_token(key: std.Redacted<str>) -> std.Redacted<str> needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let response = Transport.send(Request {
+priv fn new_token(key: std.Redacted<str>) -> std.Redacted<str> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let response = send_patiently(Request {
         method: .Post
         path: TOKEN_PATH.clone()
         authorization: std.Redacted.new("ApiKey ${key.expose()}")
@@ -97,7 +97,10 @@ priv fn accept(move response: Response, path: str, secret: std.Redacted<str>) ->
     }
     let message = match status {
         401 => "Garmin refused the API key (401 for $path). It may have expired or been revoked. Check it at $KEY_PAGE"
-        429 => "rate limited by Garmin (429 for $path). Wait a while and try again"
+        429 => {
+            let wait = if seconds_to_wait(response.body) is .Some(seconds) { counted(seconds, "second") } else { "a while" }
+            "rate limited by Garmin (429 for $path). Wait $wait and try again"
+        }
         _ => "Garmin answered $status for $path"
     }
     let said = std.text.from_utf8_lossy(response.body).trim().replace(secret.expose(), "[secret]")

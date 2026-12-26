@@ -31,6 +31,33 @@ pub service Transport default Transport.Curl {
     fn send(request: Request) -> Response fails { Failure };
 }
 
+/// How long a rate limit is worth waiting out. This is the program's patience, not Garmin's limit.
+priv const PATIENCE_SECONDS: u64 = 90
+
+/// Sends `request`, and once more after a wait if Garmin answers that it's rate limited for no
+/// longer than `PATIENCE_SECONDS`.
+pub fn send_patiently(request: Request) -> Response needs { Transport, std.sys.Clock, std.sys.Stdio } fails { Failure } {
+    let response = Transport.send(request)?
+    if response.status == 429 && seconds_to_wait(response.body) is .Some(seconds) && seconds <= PATIENCE_SECONDS {
+        std.sys.Stdio.eprintln("garmin: rate limited by Garmin, waiting ${counted(seconds, "second")}")
+        std.sys.Clock.sleep(std.time.seconds(seconds.to_i64()))
+        return Transport.send(request)?
+    }
+    response
+}
+
+/// How long `body`, from a 429, says to wait, in whole seconds and at least one. `.None` if it
+/// doesn't say.
+pub fn seconds_to_wait(body: [u8]) -> Option<u64> {
+    let seconds = try { std.json.Cursor.new(body).field("retryInSeconds")?.as_f64()? } catch {
+        std.json.Bad { .. } => return .None
+    }
+    if seconds < 0.0 {
+        return .None
+    }
+    .Some(std.num.max(std.f64.ceil(seconds).to_u64(), 1))
+}
+
 /// The system's `curl`. Blood's own TLS is unaudited, and these requests carry a credential.
 pub layer Transport.Curl: Transport needs { std.sys.Process } {
     fn send(request: Request) -> Response fails { Failure } {

@@ -11,6 +11,8 @@ pub shareable service Script {
     /// Once the queue is empty, answers a range of up to `most` days with an item for each day, and
     /// a longer one the way Garmin does.
     fn answer_ranges(most: u64);
+    /// Adds `event` to what was sent.
+    fn note(event: str);
     /// Every request so far, as `METHOD path authorization`.
     fn sent() -> Vec<str>;
 }
@@ -52,9 +54,22 @@ pub layer Transport.Scripted: Transport, Script {
         std.sync.Shared.with_mutex(state) { mut s => s.most_days = .Some(most) }
     }
 
+    fn note(event: str) {
+        std.sync.Shared.with_mutex(state) { mut s => s.sent.push(event.clone()) }
+    }
+
     fn sent() -> Vec<str> {
         std.sync.Shared.with_mutex(state) { mut s => s.sent.clone() }
     }
+}
+
+/// A clock stopped at the start of 1970 UTC. It notes each sleep among the requests, so a test can
+/// see how long a run waited and when.
+pub layer StoppedClock: std.sys.Clock needs { Script } {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { Script.note("slept ${d.ns / 1_000_000} ms") }
 }
 
 priv fn range_answer(path: str, most: u64) -> Response {
@@ -83,14 +98,14 @@ pub struct Ran {
     pub code: u8
     pub out: str
     pub err: str
-    /// What Garmin was asked for, without the exchange of the key.
+    /// What Garmin was asked for, without the exchange of the key, and any sleeps in between.
     pub sent: Vec<str>
 }
 
 /// Runs `args` for a new user, against a Garmin that gives `answers` in order and then, with
 /// `most_days`, answers ranges.
 pub fn ran_against(args: Vec<str>, answers: Vec<(u64, str)>, most_days: Option<u64>) -> Ran fails { std.Malformed } {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         Script.answer(200, token(2_000_000_000))
