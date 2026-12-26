@@ -44,6 +44,16 @@ To print the name and ID of your latest activities:
 garmin activities --limit 5 | jq -r '.[] | "\(.activityId) \(.activityName)"'
 ```
 
+### Read a long range
+
+On some endpoints, Garmin refuses a long range without saying how many days it accepts. `garmin` then asks for half as many days until Garmin agrees, and reads the rest of the range in pieces of that length. You get one list, oldest first, the same as if Garmin had sent it all at once. A note on stderr says how many requests this takes. If any of them fails, `garmin` prints no data.
+
+This applies to every command that takes `--from` and `--to`, except `activities`, which has `--limit` and `--start` instead. Only lists can be joined. If Garmin refuses a long range and its shorter answers aren't lists, `garmin` tells you to ask for fewer days.
+
+### Rate limits
+
+If you send too many requests, Garmin refuses the next one and can say how long to wait. If the wait is short, `garmin` waits that long and sends the request once more. A message on stderr says how long the wait is. `garmin` exits with 1 if the wait is long, if Garmin doesn't give one, or if it refuses the request again.
+
 ### Print a table
 
 Some commands take `--table`, which prints a table instead of JSON:
@@ -62,7 +72,7 @@ These commands have tables: `activities`, `body-battery`, `daily-summaries`, `hr
 
 ### Output and exit codes
 
-JSON goes to stdout exactly as Garmin sent it, plus a newline. Messages go to stderr. If Garmin has nothing for a day, some endpoints send an empty answer, and `garmin` prints nothing unless you asked for a table.
+JSON goes to stdout exactly as Garmin sent it, plus a newline. If a [long range](#read-a-long-range) took several requests, you get one list, and each item in it is exactly as Garmin sent it. Messages go to stderr. If Garmin has nothing for a day, some endpoints send an empty answer, and `garmin` prints nothing unless you asked for a table.
 
 | Exit code | Meaning |
 |---|---|
@@ -74,7 +84,7 @@ JSON goes to stdout exactly as Garmin sent it, plus a newline. Messages go to st
 
 Garmin trades your key for a token that lasts 24 hours. `garmin` saves the token in `$XDG_CACHE_HOME/garmin/token.json`, or in `~/.cache/garmin/token.json` if that variable isn't set. Only your user can read the file. It holds the token, its expiry time, and a SHA-256 hash of the key, but not the key.
 
-`garmin` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. If Garmin turns down a saved token, `garmin` replaces it and tries once more. It never retries anything else. You can delete the file at any time.
+`garmin` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. If Garmin turns down a saved token, `garmin` replaces it and tries once more. The only other request it sends again is one that hit a [rate limit](#rate-limits). You can delete the file at any time.
 
 ## Why it runs curl
 
