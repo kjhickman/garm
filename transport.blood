@@ -1,0 +1,109 @@
+/// How a request reaches Garmin.
+namespace garmin
+
+/// Why the program couldn't do what was asked, worded for the person who ran it.
+pub struct Failure {
+    pub message: str
+}
+
+@derive(Copy)
+pub enum Method {
+    Get
+    Post
+}
+
+/// One HTTPS request to Garmin. The host isn't part of it, so no caller can change it.
+pub struct Request {
+    pub method: Method
+    pub path: str
+    pub authorization: std.Redacted<str>
+    pub accept: str
+    pub max_seconds: u64
+}
+
+pub struct Response {
+    pub status: u64
+    pub body: std.bytes.Bytes
+}
+
+pub service Transport default Transport.Curl {
+    /// Sends `request` once and answers whatever status Garmin gives. Fails when no answer came.
+    fn send(request: Request) -> Response fails { Failure };
+}
+
+/// The system's `curl`. Blood's own TLS is unaudited, and these requests carry a credential.
+pub layer Transport.Curl: Transport needs { std.sys.Process } {
+    fn send(request: Request) -> Response fails { Failure } {
+        curl(request)?
+    }
+}
+
+priv const HOST: str = "https://personal.connectapi.garmin.com"
+
+priv fn curl(request: Request) -> Response needs { std.sys.Process } fails { Failure } {
+    let config = curl_config(request)?
+    let answer = std.bytes.Bytes.new()
+    let finished = try { run_curl(config, mut answer)? } catch {
+        std.sys.IoError { kind, .. } => fail Failure { message: "can't run curl: ${kind.message()}" }
+    }
+    if !(finished.status is .Code(0)) {
+        fail Failure { message: "no answer from Garmin: ${finished.stderr.trim()}" }
+    }
+    split_status(move answer)?
+}
+
+/// Runs `curl` with `config` on its standard input, where `ps` can't show it, and collects its
+/// standard output byte for byte.
+priv fn run_curl(config: str, mut answer: std.bytes.Bytes) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("curl")
+    // curl reads ~/.curlrc unless --disable comes first.
+    for argument in ["--disable", "--config", "-"] {
+        std.sys.arg(mut command, argument)
+    }
+    let child = std.sys.spawn_stdin(command)?
+    let exchanged = try converse(mut child, config, mut answer)
+    let finished = std.sys.PipeChild.close(move child)?
+    // When curl gives up early the broken pipe is only a symptom; its exit status says why.
+    if finished.status is .Code(0) {
+        exchanged?
+    }
+    finished
+}
+
+priv fn converse(mut child: std.sys.PipeChild, config: str, mut answer: std.bytes.Bytes) needs { std.sys.Process } fails { std.sys.IoError } {
+    child.write_all(std.bytes.of_str(config))?
+    child.close_stdin()
+    while child.read_some(mut answer)? > 0 {}
+}
+
+/// `request` as a curl config file. The write-out line puts the status after the body.
+priv fn curl_config(request: Request) -> str fails { Failure } {
+    let config = "silent\nshow-error\ngloboff\nproto = \"=https\"\nconnect-timeout = 10\nmax-time = ${request.max_seconds}\nwrite-out = \"\\n%{http_code}\"\n"
+    push_setting(mut config, "url", "$HOST${request.path}")?
+    push_setting(mut config, "header", "Authorization: ${request.authorization.expose()}")?
+    push_setting(mut config, "header", "Accept: ${request.accept}")?
+    if request.method is .Post {
+        push_setting(mut config, "data", "")?
+    }
+    config
+}
+
+/// Appends `name = "value"`, quoted so that `value` can't end the string or start a new setting.
+priv fn push_setting(mut config: str, name: str, value: str) fails { Failure } {
+    if std.bytes.of_str(value).any({ b => b < ' ' || b == 127 }) {
+        fail Failure { message: "refusing to send a control character to Garmin" }
+    }
+    let quoted = value.replace("\\", "\\\\").replace("\"", "\\\"")
+    config.push("$name = \"$quoted\"\n")
+}
+
+/// Splits what curl printed into the body and the status line after it.
+priv fn split_status(move answer: std.bytes.Bytes) -> Response fails { Failure } {
+    let status: Option<u64> = .None
+    if std.bytes.rfind_byte(answer, '\n') is .Some(end) {
+        status = (try std.num.parse_u64(std.text.from_utf8_lossy(answer.view_of()[end + 1..]))).ok()
+        answer.truncate(end)
+    }
+    let .Some(code) = status else { fail Failure { message: "curl didn't report a status" } }
+    Response { status: code, body: answer }
+}

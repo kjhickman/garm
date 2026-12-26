@@ -1,0 +1,31 @@
+namespace garmin
+
+priv fn request(path: str, authorization: str) -> Request {
+    Request { method: .Get, path: path.clone(), authorization: std.Redacted.new(authorization.clone()), accept: "application/json", max_seconds: 30 }
+}
+
+test "curl is told the host, the limits and the credential" {
+    let lines = curl_config(request("/x?a=1", "Bearer t"))?.lines()
+    for line in ["url = \"https://personal.connectapi.garmin.com/x?a=1\"", "header = \"Authorization: Bearer t\"", "proto = \"=https\"", "connect-timeout = 10", "max-time = 30"] {
+        assert lines.contains(line)
+    }
+}
+
+test "a value can't break out of its curl setting" {
+    let config = curl_config(request("/x\" \\", "Bearer t"))?
+    assert config.lines().contains("url = \"https://personal.connectapi.garmin.com/x\\\" \\\\\"")
+
+    for bad in ["t\nurl = \"https://evil.example\"", "t\r", "t\0", "t\x7f"] {
+        assert (try curl_config(request("/x", bad))).is_err()
+    }
+}
+
+test "the status is the last line and the body is everything before it" {
+    let binary = std.bytes.Bytes.from_vec(b"PK\x00\xff\n\n\n200")
+    let response = split_status(move binary)?
+    assert response.status == 200
+    assert response.body.into_vec() == b"PK\x00\xff\n\n"
+
+    let empty = split_status(std.bytes.Bytes.from_vec(b"\n204"))?
+    assert empty.status == 204 && empty.body.is_empty()
+}
