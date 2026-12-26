@@ -214,6 +214,18 @@ test "when several requests fail, the first of them is the one reported" {
     assert !ran.err.contains("hrv failed") && !ran.err.contains("sleep failed")
 }
 
+test "a request that gets no answer fails the day like any other" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        Script.lose(ACTIVITIES, "the line went dead")
+        Script.answer_path(SLEEP, 500, "sleep failed")
+        assert run(["today", "--date", "2026-12-26"]) == 1
+        assert Script.groups() == [1, 5]
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "garm: no answer from Garmin: the line went dead\n"
+    }
+}
+
 test "every line over the activities fits in 80 columns" {
     let sleep = "{\"sleepTimeSeconds\":86340,\"sleepScores\":{\"overall\":{\"value\":100}},\"deepSleepSeconds\":86340,\"lightSleepSeconds\":86340,\"remSleepSeconds\":86340,\"awakeSleepSeconds\":86340}"
     let hrv = "{\"hrvSummaries\":[{\"weeklyAvg\":255,\"lastNightAvg\":255,\"status\":\"UNBALANCED\"}]}"

@@ -12,6 +12,8 @@ pub shareable service Script {
     fn answer_path(path: str, status: u64, body: str);
     /// Answers the next GET of `path`, before anything else can.
     fn answer_once(path: str, status: u64, body: str);
+    /// Gives no answer to any GET of `path`, as when the network fails, for the reason `why`.
+    fn lose(path: str, why: str);
     /// Once the queue is empty, answers a range of up to `most` days with an item for each day, and
     /// a longer one the way Garmin does.
     fn answer_ranges(most: u64);
@@ -27,13 +29,14 @@ priv struct Exchanges {
     answers: Vec<Response>
     by_path: Map<str, (u64, str)>
     once: Vec<(str, u64, str)>
+    lost: Map<str, str>
     most_days: Option<u64>
     sent: Vec<str>
     groups: Vec<u64>
 }
 
 pub layer Transport.Scripted: Transport, Script {
-    let state: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { answers: [], by_path: Map.new(), once: [], most_days: .None, sent: [], groups: [] })
+    let state: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { answers: [], by_path: Map.new(), once: [], lost: Map.new(), most_days: .None, sent: [], groups: [] })
 
     fn send_all(requests: [Request]) -> Vec<Result<Response, Failure>> {
         std.sync.Shared.with_mutex(state) { mut s =>
@@ -54,6 +57,10 @@ pub layer Transport.Scripted: Transport, Script {
 
     fn answer_once(path: str, status: u64, body: str) {
         std.sync.Shared.with_mutex(state) { mut s => s.once.push((path.clone(), status, body.clone())) }
+    }
+
+    fn lose(path: str, why: str) {
+        std.sync.Shared.with_mutex(state) { mut s => s.lost.insert(path.clone(), why.clone()) }
     }
 
     fn answer_ranges(most: u64) {
@@ -83,6 +90,9 @@ priv fn answer_to(mut s: Exchanges, request: Request) -> Response fails { Failur
     // The real endpoint answers 406 unless this type is on offer.
     if request.path.starts_with("/download-service/") && !request.accept.contains("application/x-zip-compressed") {
         return Response { status: 406, body: std.bytes.Bytes.new() }
+    }
+    if s.lost.get_view(request.path) is .Some(why) {
+        fail Failure { message: "no answer from Garmin: $why" }
     }
     if s.once.find_index({ first => first.0 == request.path }) is .Some(i) && s.once.try_remove(i) is .Some(first) {
         return Response { status: first.1, body: std.bytes.Bytes.from_vec(std.bytes.of_str(first.2)) }
