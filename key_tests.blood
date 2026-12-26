@@ -2,6 +2,8 @@ namespace garmin
 
 priv const KEY_FILE: str = "/home/me/.config/garmin/connect-personal-api-key"
 
+priv const TOKEN_FILE: str = "/home/me/.cache/garmin/token.json"
+
 /// A new user with nothing in the environment but a home directory.
 priv fn move_in() needs { std.sys.Env.TestControl } {
     std.sys.Env.Test.set("HOME", "/home/me")
@@ -125,7 +127,7 @@ test "a piped key is saved, and later commands use it" {
         assert run(["heart-rate-zones"]) == 0
         assert Script.sent().len() == 2 && Script.sent()[1].ends_with(" Bearer $t")
 
-        std.sys.Fs.remove("/home/me/.cache/garmin/token.json")?
+        std.sys.Fs.remove(TOKEN_FILE)?
         Script.answer(200, t)
         Script.answer(200, "[2]")
         assert run(["heart-rate-zones"]) == 0
@@ -318,5 +320,68 @@ test "only the user can read the saved key, and a directory that's already there
                 assert std.sys.Fs.list("$root/$config/garmin")?.len() == 1
             }
         }
+    }
+}
+
+test "logout deletes the key and the token, and can be repeated" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        move_in()
+        std.sys.Stdio.Capture.feed_text(KEY)
+        Script.answer(200, token(2_000_000_000))
+        assert run(["login"]) == 0
+        assert std.sys.Fs.exists(KEY_FILE)? && std.sys.Fs.exists(TOKEN_FILE)?
+        std.sys.Stdio.Capture.clear_stderr()
+
+        assert run(["logout"]) == 0
+        assert !std.sys.Fs.exists(KEY_FILE)? && !std.sys.Fs.exists(TOKEN_FILE)?
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.contains("still works") && said.contains(KEY_PAGE) && !said.contains(KEY_NAME)
+        std.sys.Stdio.Capture.clear_stderr()
+
+        assert run(["logout"]) == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("nothing to delete")
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+
+        assert run(["heart-rate-zones"]) == 1
+        assert Script.sent() == [EXCHANGE]
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("`garmin login`")
+    }
+}
+
+test "logout says when the environment still has a key" {
+    for logged_in in [false, true] {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+            move_in()
+            std.sys.Env.Test.set(KEY_NAME, KEY)
+            if logged_in {
+                write_key_file("saved-key")?
+            }
+            assert run(["logout"]) == 0
+            assert !std.sys.Fs.exists(KEY_FILE)?
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains("$KEY_NAME is set") && !said.contains(KEY)
+            assert said.contains("nothing to delete") == !logged_in
+        }
+    }
+}
+
+test "logout deletes what it can and names what's left" {
+    for (stuck, other) in [(KEY_FILE, TOKEN_FILE), (TOKEN_FILE, KEY_FILE)] {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+            move_in()
+            std.sys.Fs.make_dir_all("$stuck/full")?
+            std.sys.Fs.make_dir_all(std.path.parent(other)?)?
+            std.sys.write_text(other, "x")?
+            assert run(["logout"]) == 1
+            assert !std.sys.Fs.exists(other)?
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains(stuck) && !said.contains(other) && !said.contains("logged out")
+        }
+    }
+    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        move_in()
+        assert run(["logout"]) == 1
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.contains(KEY_FILE) && said.contains(TOKEN_FILE)
     }
 }

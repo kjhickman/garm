@@ -46,6 +46,32 @@ pub fn log_in() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.s
     note_override()
 }
 
+/// Deletes the saved key and token, if they're there.
+pub fn log_out() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let deleted = false
+    let left: Vec<str> = []
+    for kept in [key_path(), cache_path()] {
+        let .Some(path) = kept else { continue }
+        try {
+            std.sys.Fs.remove(path)?
+            deleted = true
+        } catch {
+            std.sys.IoError { kind, .. } => if !(kind is .NotFound) {
+                left.push("can't delete $path: ${kind.message()}")
+            }
+        }
+    }
+    if !left.is_empty() {
+        fail Failure { message: std.text.join(left, "\ngarmin: ") }
+    }
+    std.sys.Stdio.eprintln(if deleted {
+        "garmin: logged out. The key still works at Garmin until you delete it at $KEY_PAGE"
+    } else {
+        "garmin: you weren't logged in, so there was nothing to delete"
+    })
+    note_override()
+}
+
 priv fn note_override() needs { std.sys.Env, std.sys.Stdio } {
     if std.sys.Env.var_non_empty(KEY_NAME) is .Some(_) {
         std.sys.Stdio.eprintln("garmin: $KEY_NAME is set, and it overrides any saved key")

@@ -11,6 +11,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
     try {
         match parse(args, std.time.local(std.sys.Clock.wall())?.date)? {
             .LogIn => log_in()?
+            .LogOut => log_out()?
             .Read(job) => match job.output {
                 .Print => print(job)?
                 .PrintTable(table) => print_table(job, table)?

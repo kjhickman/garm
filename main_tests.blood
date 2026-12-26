@@ -59,7 +59,8 @@ priv fn help_for(args: Vec<str>) -> str fails { std.Malformed } {
 test "no arguments prints the help, even without a key" {
     let help = help_for([])?
     assert help.contains("activity-download")
-    assert help.find("\n  login ")? < help.find("\n  daily-summary ")?
+    assert help.find("\n  login ")? < help.find("\n  logout ")?
+    assert help.find("\n  logout ")? < help.find("\n  daily-summary ")?
     assert help == help_for(["--help"])?
 }
 
