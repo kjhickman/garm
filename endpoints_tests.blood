@@ -22,6 +22,11 @@ test "dates left out come from today" {
     assert path_of(["hrv-summaries", "--from", "2026-03-01"])? == "/hrv-service/hrv/daily/2026-03-01/2026-03-02"
 }
 
+test "--date on a range asks for that day alone" {
+    assert path_of(["steps", "--date", "2026-01-31"])? == path_of(["steps", "--from", "2026-01-31", "--to", "2026-01-31"])?
+    assert path_of(["activities", "--date", "2026-01-31"])? == path_of(["activities", "--from", "2026-01-31", "--to", "2026-01-31"])?
+}
+
 test "activity search sends only the filters given, percent-encoded" {
     let search = "/activitylist-service/activities/search/activities"
     assert path_of(["activities"])? == "$search?start=0&limit=20"
@@ -55,6 +60,9 @@ test "bad command lines are usage errors" {
         ["sleep", "--date", "yesterday"],
         ["steps", "--from", "2026-03-02", "--to", "2026-03-01"],
         ["activities", "--from", "2026-03-02", "--to", "2026-03-01"],
+        ["steps", "--date", "2026-03-01", "--from", "2026-03-01"],
+        ["activities", "--to", "2026-03-01", "--date", "2026-03-01"],
+        ["steps", "--date", "2026-02-30"],
         ["activities", "--limit", "many"],
         ["activity"],
         ["activity", "0"],

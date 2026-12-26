@@ -105,16 +105,12 @@ priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
         match row.params {
             .Fixed => {}
             .Day | .DayAndToday => option(mut s, cmd, "date", "YYYY-MM-DD", "The day to read (default: today)")
-            .Range => {
-                option(mut s, cmd, "from", "YYYY-MM-DD", "First day (default: 6 days before the last)")
-                option(mut s, cmd, "to", "YYYY-MM-DD", "Last day (default: today)")
-            }
+            .Range => span_options(mut s, cmd, "First day (default: 6 days before the last)", "Last day (default: today)")
             .Activity => operand(mut s, cmd, "id", "ID", "The activity's number, from `activities`")
             .Search => {
                 option(mut s, cmd, "limit", "N", "How many to return (default: 20)")
                 option(mut s, cmd, "start", "N", "How many to skip (default: 0)")
-                option(mut s, cmd, "from", "YYYY-MM-DD", "First day")
-                option(mut s, cmd, "to", "YYYY-MM-DD", "Last day")
+                span_options(mut s, cmd, "First day", "Last day")
                 option(mut s, cmd, "type", "TYPE", "Activity type, from `activity-types`")
                 option(mut s, cmd, "sub-type", "TYPE", "Activity sub-type, from `activity-types`")
             }
@@ -141,6 +137,17 @@ priv fn option(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: str
     })
 }
 
+/// `--from` and `--to`, or `--date` for a single day.
+priv fn span_options(mut s: cli.Spec, cmd: cli.CmdId, from_help: str, to_help: str) {
+    option(mut s, cmd, "from", "YYYY-MM-DD", from_help)
+    option(mut s, cmd, "to", "YYYY-MM-DD", to_help)
+    let _ = cli.arg(mut s, cmd, "date", .Maybe, cli.Attrs {
+        role: .Option { long: "date", value_name: "YYYY-MM-DD" }
+        help: "Only this day, instead of --from and --to"
+        opts: cli.ArgOptions { conflicts: ["from", "to"] }
+    })
+}
+
 priv fn operand(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: str) {
     let _ = cli.arg(mut s, cmd, name.clone(), .One, cli.Attrs {
         role: .Positional { value_name: value.clone() }
@@ -156,8 +163,9 @@ priv fn fill(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date
             row.path.replace("{date}", "$date").replace("{today}", "$today")
         }
         .Range => {
-            let to = day(m, cmd, "to")? ?? today
-            let from = day(m, cmd, "from")? ?? std.time.add_days(to, -6)
+            let (first, last) = span(m, cmd)?
+            let to = last ?? today
+            let from = first ?? std.time.add_days(to, -6)
             in_order(m, cmd, from, to)?
             row.path.replace("{from}", "$from").replace("{to}", "$to")
         }
@@ -171,13 +179,18 @@ priv fn fill(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date
         .Search => {
             let start = number(m, cmd, "start")? ?? 0
             let limit = number(m, cmd, "limit")? ?? 20
-            let from = day(m, cmd, "from")?
-            let to = day(m, cmd, "to")?
+            let (from, to) = span(m, cmd)?
             if from is .Some(first) && to is .Some(last) {
                 in_order(m, cmd, first, last)?
             }
             let filters = ""
-            for (field, key) in [("from", "startDate"), ("to", "endDate"), ("type", "activityType"), ("sub-type", "activitySubType")] {
+            if from is .Some(first) {
+                filters.push("&startDate=$first")
+            }
+            if to is .Some(last) {
+                filters.push("&endDate=$last")
+            }
+            for (field, key) in [("type", "activityType"), ("sub-type", "activitySubType")] {
                 if text(m, cmd, field) is .Some(value) {
                     filters.push("&$key=")
                     std.enc.push_percent(mut filters, value, .Component)
@@ -221,6 +234,14 @@ priv fn day(m: cli.Matches, cmd: cli.CmdId, field: str) -> Option<std.time.Date>
     try { .Some(std.time.parse_date(given)?) } catch {
         std.Malformed { .. } => fail cli.invalid(m, cmd, field, given, "a date as YYYY-MM-DD", "")
     }
+}
+
+/// The first and last day asked for, where given. `--date` is both.
+priv fn span(m: cli.Matches, cmd: cli.CmdId) -> (Option<std.time.Date>, Option<std.time.Date>) fails { cli.Usage } {
+    if day(m, cmd, "date")? is .Some(only) {
+        return (.Some(only), .Some(only))
+    }
+    (day(m, cmd, "from")?, day(m, cmd, "to")?)
 }
 
 priv fn number(m: cli.Matches, cmd: cli.CmdId, field: str) -> Option<u64> fails { cli.Usage } {

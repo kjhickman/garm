@@ -30,6 +30,7 @@ garmin sleep                                      # today
 garmin sleep --date 2026-03-01
 garmin steps                                      # the last 7 days
 garmin steps --from 2026-02-01 --to 2026-02-28    # both days included
+garmin steps --date 2026-02-14                    # just that day
 garmin activities --limit 5 --type running
 garmin activity-download 1234567890 -o run.zip
 garmin get '/usersummary-service/usersummary/daily?calendarDate=2026-03-01'
