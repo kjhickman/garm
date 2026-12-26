@@ -32,30 +32,54 @@ pub fn find_key() -> std.Redacted<str> needs { std.sys.Env, std.sys.Fs } fails {
     std.Redacted.new(key.to_owned())
 }
 
-/// Garmin's answer to `job`, using the saved token when there's a good one. A saved token that
-/// Garmin turns down is replaced once.
-pub fn fetch(job: Job, key: std.Redacted<str>) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let key_sha256 = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key.expose())))
-    if saved_token(key_sha256) is .Some(token) {
-        let response = Transport.send(authorized(job, token))?
-        if response.status != 401 {
-            return accept(move response, job.path, token)?
-        }
-    }
-    let token = new_token(key, key_sha256)?
-    accept(Transport.send(authorized(job, token))?, job.path, token)?
+/// One run's sign-in. Every request of the run shares it, so the key is traded once even when the
+/// token can't be saved.
+pub struct Session {
+    priv key: std.Redacted<str>
+    priv token: std.Redacted<str>
+    /// Whether the token is from an earlier run. Garmin may have dropped such a token since, so a
+    /// 401 is worth a new one.
+    priv saved: bool
 }
 
-priv fn authorized(job: Job, token: str) -> Request {
-    let (accept, max_seconds): (str, u64) = match job.output {
-        .Print | .PrintTable(_) => ("application/json", 30)
-        .Save { .. } => ("application/zip, application/x-zip-compressed, application/octet-stream", 120)
+/// Signs in with the token from an earlier run when there's a good one, or else with a new one.
+pub fn sign_in() -> Session needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let key = find_key()?
+    if saved_token(key) is .Some(token) {
+        return Session { key, token, saved: true }
     }
-    Request { method: .Get, path: job.path.clone(), authorization: std.Redacted.new("Bearer $token"), accept, max_seconds }
+    let token = new_token(key)?
+    Session { key, token, saved: false }
+}
+
+/// Garmin's answer to a GET of `path`, whatever its status. A token from an earlier run that
+/// Garmin turns down is replaced once.
+pub fn Session.get(mut session: Session, path: str, reply: Reply) -> Response needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let response = Transport.send(authorized(session, path, reply))?
+    if response.status != 401 || !session.saved {
+        return response
+    }
+    session.token = new_token(session.key)?
+    session.saved = false
+    Transport.send(authorized(session, path, reply))?
+}
+
+/// The body of Garmin's answer to a GET of `path`.
+pub fn fetch(mut session: Session, path: str, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let response = session.get(path, reply)?
+    accept(move response, path, session.token)?
+}
+
+priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
+    let (accept, max_seconds): (str, u64) = match reply {
+        .Json => ("application/json", 30)
+        .Zip => ("application/zip, application/x-zip-compressed, application/octet-stream", 120)
+    }
+    Request { method: .Get, path: path.clone(), authorization: std.Redacted.new("Bearer ${session.token.expose()}"), accept, max_seconds }
 }
 
 /// Trades `key` for a token and saves it for the next run.
-priv fn new_token(key: std.Redacted<str>, key_sha256: str) -> str needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+priv fn new_token(key: std.Redacted<str>) -> std.Redacted<str> needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let response = Transport.send(Request {
         method: .Post
         path: TOKEN_PATH.clone()
@@ -63,16 +87,16 @@ priv fn new_token(key: std.Redacted<str>, key_sha256: str) -> str needs { Transp
         accept: "*/*"
         max_seconds: 30
     })?
-    let token = std.text.from_utf8_lossy(accept(move response, TOKEN_PATH, key.expose())?).trim()
+    let token = std.text.from_utf8_lossy(accept(move response, TOKEN_PATH, key)?).trim()
     let .Some(expires_at) = expiry(token) else {
         fail Failure { message: "Garmin's answer to the API key wasn't a token" }
     }
-    save_token(SavedToken { token: token.clone(), expires_at, key_sha256: key_sha256.clone() })
-    token
+    save_token(SavedToken { token: token.clone(), expires_at, key_sha256: fingerprint(key) })
+    std.Redacted.new(token)
 }
 
 /// The body of a 2xx `response`. Any other status fails, with `secret` cut from what Garmin said.
-priv fn accept(move response: Response, path: str, secret: str) -> std.bytes.Bytes fails { Failure } {
+priv fn accept(move response: Response, path: str, secret: std.Redacted<str>) -> std.bytes.Bytes fails { Failure } {
     let status = response.status
     if status >= 200 && status < 300 {
         return response.body
@@ -82,7 +106,7 @@ priv fn accept(move response: Response, path: str, secret: str) -> std.bytes.Byt
         429 => "rate limited by Garmin (429 for $path). Wait a while and try again"
         _ => "Garmin answered $status for $path"
     }
-    let said = std.text.from_utf8_lossy(response.body).trim().replace(secret, "[secret]")
+    let said = std.text.from_utf8_lossy(response.body).trim().replace(secret.expose(), "[secret]")
     if !said.is_empty() {
         message.push("\n$said")
     }
@@ -103,26 +127,30 @@ priv fn expiry(token: str) -> Option<u64> {
     }
 }
 
+priv fn fingerprint(key: std.Redacted<str>) -> str {
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key.expose())))
+}
+
 priv fn cache_path() -> Option<str> needs { std.sys.Env } {
     .Some(std.path.join(std.sys.cache_dir()?, "garmin/token.json"))
 }
 
 /// The token from an earlier run, if it belongs to this key and has time left. A cache that
 /// can't be read or understood is the same as none.
-priv fn saved_token(key_sha256: str) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+priv fn saved_token(key: std.Redacted<str>) -> Option<std.Redacted<str>> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let path = cache_path()?
     let saved = try { std.json.decode<SavedToken>(std.sys.Fs.read_text(path)?)? } catch {
         std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => return .None
     }
     let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
-    if saved.key_sha256 != key_sha256 || saved.expires_at <= now + SPARE_SECONDS || expiry(saved.token) is .None {
+    if saved.key_sha256 != fingerprint(key) || saved.expires_at <= now + SPARE_SECONDS || expiry(saved.token) is .None {
         return .None
     }
-    .Some(saved.token)
+    .Some(std.Redacted.new(saved.token))
 }
 
 /// Saves `saved` where only this user can read it. Going without a cache costs one request per
-/// `fetch`, so failing here only warns.
+/// run, so failing here only warns.
 priv fn save_token(saved: SavedToken) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let .Some(path) = cache_path() else {
         return std.sys.Stdio.eprintln("garmin: warning: no HOME or XDG_CACHE_HOME, so the token wasn't saved")

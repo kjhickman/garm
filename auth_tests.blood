@@ -177,6 +177,18 @@ test "a cache that can't be written is only a warning" {
     }
 }
 
+test "a run trades the key once, even when it can't save the token" {
+    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        let t = token(NOW + 86_400)
+        Script.answer(200, t)
+        Script.answer(200, "[{\"calendarDate\":\"2026-03-02\"}]")
+        Script.answer(200, "{\"measurementSystem\":\"metric\"}")
+        assert run(["steps", "--date", "2026-03-02", "--table"]) == 0
+        assert Script.sent() == [EXCHANGE, "GET /usersummary-service/stats/steps/daily/2026-03-02/2026-03-02 Bearer $t", "GET $PROFILE_SETTINGS Bearer $t"]
+    }
+}
+
 test "only the user can read the saved token" {
     provide { std.sys.Fs = std.sys.SystemFs, std.sys.Env = std.sys.SystemEnv } {
         let home = std.r#test.TempDir.with_prefix("garmin")?

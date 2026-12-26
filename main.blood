@@ -30,7 +30,8 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
 }
 
 priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
-    let body = fetch(job, find_key()?)?
+    let session = sign_in()?
+    let body = fetch(mut session, job.path, .Json)?
     if !body.is_empty() {
         body.push_byte('\n')
         std.sys.Stdio.write_out(body)?
@@ -40,8 +41,8 @@ priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.F
 priv const NO_ROWS: str = "garmin: Garmin has nothing to show for this"
 
 priv fn print_table(job: Job, table: Table) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
-    let key = find_key()?
-    let body = fetch(job, key)?
+    let session = sign_in()?
+    let body = fetch(mut session, job.path, .Json)?
     if body.is_empty() {
         return std.sys.Stdio.eprintln(NO_ROWS)
     }
@@ -51,7 +52,7 @@ priv fn print_table(job: Job, table: Table) needs { Transport, std.sys.Clock, st
         return std.sys.Stdio.eprintln(NO_ROWS)
     }
     let units: Units = if has_units(table) {
-        units_from(fetch(Job { path: PROFILE_SETTINGS.clone(), output: .Print }, key)?)?
+        units_from(fetch(mut session, PROFILE_SETTINGS, .Json)?)?
     } else {
         .Metric
     }
@@ -63,7 +64,8 @@ priv fn save(job: Job, file: str, overwrite: bool) needs { Transport, std.sys.Cl
     if !overwrite && std.sys.Fs.exists(file)? {
         fail taken
     }
-    let body = fetch(job, find_key()?)?
+    let session = sign_in()?
+    let body = fetch(mut session, job.path, .Zip)?
     if body.is_empty() {
         fail Failure { message: "Garmin sent an empty file for ${job.path}" }
     }
