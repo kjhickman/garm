@@ -1,0 +1,6 @@
+Package {
+    name: "garmin"
+    version: "0.1.0"
+    entry: "garmin.main"
+    toolchain: "0.0.23"
+}
