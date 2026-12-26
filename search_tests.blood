@@ -1,0 +1,139 @@
+namespace garmin
+
+priv const SEARCH: str = "GET /activitylist-service/activities/search/activities"
+
+priv fn search(options: Vec<str>) -> Vec<str> {
+    let args: Vec<str> = ["activities"]
+    args.append_cloned(options)
+    args
+}
+
+/// What `options` add to the search Garmin gets when there are none.
+priv fn added_by(options: Vec<str>) -> str fails { std.Malformed, NotFound } {
+    let ran = ran_against(search(options), [(200, "[]")], .None)?
+    assert ran.code == 0 && ran.out == "[]\n" && ran.sent.len() == 1
+    ran.sent[0].strip_prefix("$SEARCH?start=0&limit=20")?.strip_suffix(" Bearer ${token(2_000_000_000)}")?
+}
+
+test "each filter adds its own parameters, and no filter adds nothing" {
+    let cases: Vec<(Vec<str>, str)> = [
+        ([], ""),
+        (["--from", "2026-01-01"], "&startDate=2026-01-01"),
+        (["--to", "2026-01-31"], "&endDate=2026-01-31"),
+        (["--type", "running"], "&activityType=running"),
+        (["--sub-type", "trail_running"], "&activitySubType=trail_running"),
+        (["--search", "run"], "&search=run"),
+        (["--sort", "date"], "&sortBy=startLocal&sortOrder=desc"),
+        (["--sort", "distance"], "&sortBy=distance&sortOrder=desc"),
+        (["--sort", "duration"], "&sortBy=duration&sortOrder=desc"),
+        (["--reverse"], "&sortBy=startLocal&sortOrder=asc"),
+        (["--sort", "distance", "--reverse"], "&sortBy=distance&sortOrder=asc"),
+        (["--min-distance", "5km"], "&minDistance=5000"),
+        (["--max-distance", "5km"], "&maxDistance=5000"),
+        (["--min-duration", "45m"], "&minDuration=2700"),
+        (["--max-duration", "45m"], "&maxDuration=2700"),
+    ]
+    for (options, expected) in cases {
+        assert added_by(options)? == expected
+    }
+}
+
+test "filters combine, for JSON and for a table" {
+    let options: Vec<str> = [
+        "--start", "5", "--limit", "3", "--from", "2026-01-01", "--to", "2026-01-31", "--type", "running", "--sub-type", "trail_running",
+        "--search", "hill", "--min-distance", "5km", "--max-distance", "10km", "--min-duration", "30m", "--max-duration", "2h", "--sort", "duration", "--reverse",
+    ]
+    let every: Vec<str> = [
+        "startDate=2026-01-01", "endDate=2026-01-31", "activityType=running", "activitySubType=trail_running", "search=hill",
+        "minDistance=5000", "maxDistance=10000", "minDuration=1800", "maxDuration=7200", "sortBy=duration", "sortOrder=asc", "start=5", "limit=3",
+    ]
+    every.sort()
+    for table in [false, true] {
+        if table {
+            options.push("--table")
+        }
+        let ran = ran_against(search(options), [(200, "[]")], .None)?
+        assert ran.code == 0 && ran.sent.len() == 1
+        let sent = ran.sent[0].strip_prefix("$SEARCH?")?.split(" ")[0].split("&")
+        sent.sort()
+        assert sent == every
+    }
+}
+
+test "text to search for is percent-encoded" {
+    let cases: Vec<(str, str)> = [
+        ("long run", "long%20run"),
+        ("a&b=c", "a%26b%3Dc"),
+        ("#1", "%231"),
+        ("5+5", "5%2B5"),
+        ("50% \"up\"", "50%25%20%22up%22"),
+        ("Zürich 🏃", "Z%C3%BCrich%20%F0%9F%8F%83"),
+    ]
+    for (words, expected) in cases {
+        assert added_by(["--search", words.clone()])? == "&search=$expected"
+    }
+}
+
+test "distances are whole meters, rounded so that nothing within them is missed" {
+    let cases: Vec<(str, str, str)> = [
+        ("5mi", "8046", "8047"),
+        ("6.1km", "6100", "6100"),
+        ("8.5km", "8500", "8500"),
+        ("1.005km", "1005", "1005"),
+        ("4.35km", "4350", "4350"),
+        ("26.2mi", "42164", "42165"),
+        ("0.5mi", "804", "805"),
+        (".5km", "500", "500"),
+        ("100000km", "100000000", "100000000"),
+    ]
+    for (distance, low, high) in cases {
+        assert added_by(["--min-distance", distance.clone(), "--max-distance", distance.clone()])? == "&minDistance=$low&maxDistance=$high"
+    }
+}
+
+test "durations are hours, minutes or both, in seconds" {
+    let cases: Vec<(str, str)> = [("1m", "60"), ("45m", "2700"), ("90m", "5400"), ("2h", "7200"), ("1h30m", "5400"), ("0h5m", "300"), ("1h0m", "3600"), ("10000h", "36000000")]
+    for (duration, expected) in cases {
+        assert added_by(["--min-duration", duration.clone(), "--max-duration", duration.clone()])? == "&minDuration=$expected&maxDuration=$expected"
+    }
+}
+
+test "the same length in two units isn't out of order" {
+    assert added_by(["--min-distance", "1.609344km", "--max-distance", "1mi"])? == "&minDistance=1609&maxDistance=1610"
+    assert added_by(["--min-duration", "1h30m", "--max-duration", "90m"])? == "&minDuration=5400&maxDuration=5400"
+}
+
+test "a filter that makes no sense is a usage error, and Garmin isn't asked" {
+    let refused: Vec<Vec<str>> = [
+        ["--search", ""],
+        ["--search", " \t"],
+        ["--sort", "pace"],
+        ["--sort", "averageHR"],
+        ["--sort", "startLocal"],
+        ["--sort", "Date"],
+        ["--sort", ""],
+        ["--min-distance", "5km", "--max-distance", "3mi"],
+        ["--min-distance", "5.0001km", "--max-distance", "5km"],
+        ["--min-duration", "1h1m", "--max-duration", "60m"],
+    ]
+    for distance in ["", "5", "5000m", "km", "mi", ".km", "0km", "0.0mi", "-5km", "+5km", "5 km", "5KM", "5kms", "5,5km", "1e3km", "infkm", "nanmi", "5km5mi", "1.2.3km", "100000.1km", "99999999999999999999999km", "９km"] {
+        refused.push(["--min-distance", distance.clone()])
+        refused.push(["--max-distance", distance.clone()])
+    }
+    for duration in ["", "45", "h", "m", "hm", "0m", "0h", "0h0m", "-45m", "+45m", "1h+5m", "1.5h", "1h30", "30m1h", "1h 30m", "1h30m5s", "90s", "1H", "2h2h", "10000h1m", "99999999999999999999h", "9999999999999999999h", "9999999999999999999m", "５m"] {
+        refused.push(["--min-duration", duration.clone()])
+        refused.push(["--max-duration", duration.clone()])
+    }
+    for options in refused {
+        let ran = ran_against(search(options), [], .None)?
+        assert ran.code == 2 && ran.out == "" && ran.sent.is_empty()
+        assert ran.err.contains(options[0])
+    }
+}
+
+test "a sort Garmin doesn't have lists the ones it does" {
+    let ran = ran_against(["activities", "--sort", "pace"], [], .None)?
+    for name in ["date", "distance", "duration"] {
+        assert ran.err.contains(name)
+    }
+}

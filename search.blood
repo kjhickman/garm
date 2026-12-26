@@ -1,0 +1,183 @@
+/// What `garmin activities` can search for: its options, and the query Garmin gets for them.
+namespace garmin
+
+/// What `--sort` accepts, and Garmin's name for each. Garmin answers a name it doesn't know with an
+/// empty list instead of an error, so nothing else may be sent.
+priv const SORTS: [(str, str); 3] = [("date", "startLocal"), ("distance", "distance"), ("duration", "duration")]
+
+/// Something activities have an amount of, with a `--min-` and a `--max-` option.
+priv struct Measure {
+    name: str
+    /// What Garmin calls the least and the most.
+    keys: (str, str)
+    /// Reads an amount, in units small enough to be exact.
+    read: fn(str) -> Option<u64>
+    /// How many of those units make one of Garmin's.
+    scale: u64
+    /// Far more than any activity has, in Garmin's units.
+    limit: u64
+    expected: str
+    least_help: str
+    most_help: str
+}
+
+priv fn measures() -> Vec<Measure> {
+    [
+        Measure {
+            name: "distance"
+            keys: ("minDistance", "maxDistance")
+            read: millimeters
+            scale: 1000
+            limit: 100_000_000
+            expected: "a distance above 0 and up to 100000km, such as 5mi or 8.5km"
+            least_help: "At least this far, such as 5mi or 8.5km"
+            most_help: "At most this far"
+        },
+        Measure {
+            name: "duration"
+            keys: ("minDuration", "maxDuration")
+            read: seconds
+            scale: 1
+            limit: 36_000_000
+            expected: "a duration above 0 and up to 10000h, such as 45m, 2h or 1h30m"
+            least_help: "At least this long, such as 45m, 2h or 1h30m"
+            most_help: "At most this long"
+        },
+    ]
+}
+
+priv const FILTERS: str = "Filters"
+
+priv const ORDER: str = "Order and number"
+
+pub fn search_options(mut s: cli.Spec, cmd: cli.CmdId) {
+    span_options(mut s, cmd, "First day", "Last day")
+
+    option(mut s, cmd, "search", "TEXT", help: "Text in the name or description", section: FILTERS.clone())
+    option(mut s, cmd, "type", "TYPE", help: "Activity type, from `activity-types`", section: FILTERS.clone())
+    option(mut s, cmd, "sub-type", "TYPE", help: "Activity sub-type, from `activity-types`", section: FILTERS.clone())
+    for measure in measures() {
+        let value = measure.name.upper()
+        option(mut s, cmd, "min-${measure.name}", value, help: measure.least_help.clone(), section: FILTERS.clone())
+        option(mut s, cmd, "max-${measure.name}", value, help: measure.most_help.clone(), section: FILTERS.clone())
+    }
+
+    option(mut s, cmd, "sort", "ORDER", help: "Newest, farthest or longest first", section: ORDER.clone(), choices: sort_names())
+    let _ = cli.arg(mut s, cmd, "reverse", .Flag, cli.Attrs {
+        role: .Flag { long: "reverse" }
+        help: "Oldest or shortest first"
+        section: ORDER
+    })
+    option(mut s, cmd, "limit", "N", help: "How many to return (default: 20)", section: ORDER.clone())
+    option(mut s, cmd, "start", "N", help: "How many to skip (default: 0)", section: ORDER.clone())
+}
+
+/// The query parameters for the options given, each with its `&`. Without options there are none.
+pub fn search_filters(m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> str fails { cli.Usage } {
+    let (from, to) = span(m, cmd, today)?
+    if from is .Some(first) && to is .Some(last) {
+        in_order(m, cmd, first, last)?
+    }
+    let filters = ""
+    if from is .Some(first) {
+        filters.push("&startDate=$first")
+    }
+    if to is .Some(last) {
+        filters.push("&endDate=$last")
+    }
+    if text(m, cmd, "search") is .Some(words) && words.trim().is_empty() {
+        fail cli.invalid(m, cmd, "search", words, "text to look for", "")
+    }
+    for (field, key) in [("type", "activityType"), ("sub-type", "activitySubType"), ("search", "search")] {
+        if text(m, cmd, field) is .Some(value) {
+            filters.push("&$key=")
+            std.enc.push_percent(mut filters, value, .Component)
+        }
+    }
+    for measure in measures() {
+        push_bounds(mut filters, m, cmd, measure)?
+    }
+    push_sort(mut filters, m, cmd)?
+    filters
+}
+
+/// Rounds the least down and the most up to Garmin's whole units, so neither leaves out an
+/// activity that's within the bounds given.
+priv fn push_bounds(mut filters: str, m: cli.Matches, cmd: cli.CmdId, measure: Measure) fails { cli.Usage } {
+    let (min, max) = ("min-${measure.name}", "max-${measure.name}")
+    let least = amount(m, cmd, min, measure)?
+    let most = amount(m, cmd, max, measure)?
+    if least is .Some(low) && most is .Some(high) && low > high {
+        fail cli.invalid(m, cmd, min, text(m, cmd, min) ?? "", "no more than --$max", "")
+    }
+    if least is .Some(low) {
+        filters.push("&${measure.keys.0}=${low / measure.scale}")
+    }
+    if most is .Some(high) {
+        filters.push("&${measure.keys.1}=${(high + measure.scale - 1) / measure.scale}")
+    }
+}
+
+priv fn amount(m: cli.Matches, cmd: cli.CmdId, field: str, measure: Measure) -> Option<u64> fails { cli.Usage } {
+    let .Some(given) = text(m, cmd, field) else { return .None }
+    let read = measure.read
+    let n = read(given) ?? 0
+    if n == 0 || n > measure.limit * measure.scale {
+        fail cli.invalid(m, cmd, field, given, measure.expected, "")
+    }
+    .Some(n)
+}
+
+/// `text`, a number and `km` or `mi`, in millimeters.
+priv fn millimeters(text: str) -> Option<u64> {
+    for units in [Units.Metric, .Statute] {
+        let shown = unit(.Distance, units)?
+        if (try text.strip_suffix(shown.name)).ok() is .Some(number) && std.bytes.of_str(number).all({ b => b == '.' || (b >= '0' && b <= '9') }) {
+            let n = (try std.num.parse_f64(number)).ok()?
+            return .Some(std.f64.round(n * shown.size * 1000.0).to_u64())
+        }
+    }
+    .None
+}
+
+/// `text`, whole hours, minutes or both, such as `2h`, `45m` or `1h30m`, in seconds.
+priv fn seconds(text: str) -> Option<u64> {
+    if text.contains("+") {
+        return .None
+    }
+    try {
+        let total: u64 = 0
+        let rest = text.clone()
+        if text.contains("h") {
+            let cut = text.split_once("h")?
+            total = std.num.parse_u64(cut.before)?.checked_mul(3600)?
+            rest = cut.after
+        }
+        if !rest.is_empty() {
+            total = std.num.parse_u64(rest.strip_suffix("m")?)?.checked_mul(60)?.checked_add(total)?
+        }
+        .Some(total)
+    } catch {
+        NotFound { .. } | std.Malformed { .. } | std.Overflow { .. } => .None
+    }
+}
+
+priv fn push_sort(mut filters: str, m: cli.Matches, cmd: cli.CmdId) fails { cli.Usage } {
+    let sort = text(m, cmd, "sort")
+    let reversed = cli.count_hits(m, cmd, "reverse") > 0
+    if sort is .None && !reversed {
+        return
+    }
+    let chosen = sort ?? "date"
+    for (name, key) in SORTS {
+        if name == chosen {
+            filters.push("&sortBy=$key&sortOrder=${if reversed { "asc" } else { "desc" }}")
+            return
+        }
+    }
+    fail cli.invalid(m, cmd, "sort", chosen, "one of ${std.text.join(sort_names(), ", ")}", "")
+}
+
+priv fn sort_names() -> Vec<str> {
+    [name.clone() for (name, _) in SORTS]
+}

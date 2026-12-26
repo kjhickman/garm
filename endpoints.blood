@@ -232,16 +232,10 @@ priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
         let cmd = cli.sub(mut s, cli.ROOT_CMD, row.name.clone(), row.help.clone())
         match row.params {
             .Fixed => {}
-            .Day | .DayAndToday => date_option(mut s, cmd, "date", "The day to read (default: today)", [])
+            .Day | .DayAndToday => option(mut s, cmd, "date", "DATE", help: "The day to read (default: today)", section: DATES.clone())
             .Range => span_options(mut s, cmd, "First day (default: 6 days before the last)", "Last day (default: today)")
             .Activity => operand(mut s, cmd, "id", "ID", "The activity's number, from `activities`")
-            .Search => {
-                option(mut s, cmd, "limit", "N", "How many to return (default: 20)")
-                option(mut s, cmd, "start", "N", "How many to skip (default: 0)")
-                span_options(mut s, cmd, "First day", "Last day")
-                option(mut s, cmd, "type", "TYPE", "Activity type, from `activity-types`")
-                option(mut s, cmd, "sub-type", "TYPE", "Activity sub-type, from `activity-types`")
-            }
+            .Search => search_options(mut s, cmd)
             .Path => operand(mut s, cmd, "path", "PATH", "Path and query, starting with one `/`")
         }
         if row.reply is .Zip {
@@ -264,28 +258,19 @@ priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
     s
 }
 
-priv fn option(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: str) {
-    let _ = cli.arg(mut s, cmd, name.clone(), .Maybe, cli.Attrs {
-        role: .Option { long: name.clone(), value_name: value.clone() }
-        help: help.clone()
-    })
+priv fn option(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, move attrs: cli.Attrs) {
+    attrs.role = .Option { long: name.clone(), value_name: value.clone() }
+    let _ = cli.arg(mut s, cmd, name.clone(), .Maybe, attrs)
 }
+
+/// The heading over every option that `day` reads.
+priv const DATES: str = "Dates, as YYYY-MM-DD, today or yesterday"
 
 /// `--from` and `--to`, or `--date` for a single day.
 priv fn span_options(mut s: cli.Spec, cmd: cli.CmdId, from_help: str, to_help: str) {
-    date_option(mut s, cmd, "from", from_help, [])
-    date_option(mut s, cmd, "to", to_help, [])
-    date_option(mut s, cmd, "date", "Only this day, instead of --from and --to", ["from", "to"])
-}
-
-/// An option that `day` reads, refused next to any of `conflicts`.
-priv fn date_option(mut s: cli.Spec, cmd: cli.CmdId, name: str, help: str, conflicts: Vec<str>) {
-    let _ = cli.arg(mut s, cmd, name.clone(), .Maybe, cli.Attrs {
-        role: .Option { long: name.clone(), value_name: "DATE" }
-        help: help.clone()
-        section: "Dates, as YYYY-MM-DD, today or yesterday"
-        opts: cli.ArgOptions { conflicts: conflicts.clone() }
-    })
+    option(mut s, cmd, "from", "DATE", help: from_help.clone(), section: DATES.clone())
+    option(mut s, cmd, "to", "DATE", help: to_help.clone(), section: DATES.clone())
+    option(mut s, cmd, "date", "DATE", help: "Only this day, instead of --from and --to", section: DATES.clone(), opts: cli.ArgOptions { conflicts: ["from", "to"] })
 }
 
 priv fn operand(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: str) {
@@ -320,24 +305,7 @@ priv fn query(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Dat
         .Search => {
             let start = number(m, cmd, "start")? ?? 0
             let limit = number(m, cmd, "limit")? ?? 20
-            let (from, to) = span(m, cmd, today)?
-            if from is .Some(first) && to is .Some(last) {
-                in_order(m, cmd, first, last)?
-            }
-            let filters = ""
-            if from is .Some(first) {
-                filters.push("&startDate=$first")
-            }
-            if to is .Some(last) {
-                filters.push("&endDate=$last")
-            }
-            for (field, key) in [("type", "activityType"), ("sub-type", "activitySubType")] {
-                if text(m, cmd, field) is .Some(value) {
-                    filters.push("&$key=")
-                    std.enc.push_percent(mut filters, value, .Component)
-                }
-            }
-            .Path(row.path.replace("{start}", "$start").replace("{limit}", "$limit").replace("{filters}", filters))
+            .Path(row.path.replace("{start}", "$start").replace("{limit}", "$limit").replace("{filters}", search_filters(m, cmd, today)?))
         }
         .Path => {
             let path = text(m, cmd, "path") ?? ""
