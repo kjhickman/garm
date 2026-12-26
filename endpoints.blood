@@ -235,7 +235,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
 }
 
 priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
-    let s = cli.with_version(cli.root("garmin", "Reads your own data from Garmin's Personal API, as one screen about your day or as JSON for scripts."), "garmin $VERSION")
+    let s = cli.with_version(cli.root("garmin", "Reads your own data from Garmin's Personal API, as one screen about your day or as JSON for scripts."), VERSION)
     let _ = cli.sub(mut s, cli.ROOT_CMD, "login", "Save your API key, typed at a prompt or piped in")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "logout", "Delete the saved key and token")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "status", "Check that Garmin accepts your key, and show where the key is")
