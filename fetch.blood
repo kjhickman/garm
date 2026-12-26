@@ -22,33 +22,55 @@ pub fn fetch_all(mut session: Session, paths: [str], reply: Reply) -> Vec<std.by
     bodies
 }
 
+/// How many pieces of a long range are asked for together. For a year of steps, 8 together took
+/// 440 ms where one at a time took 2860 ms, and 16 together were no faster.
+priv const PIECES_TOGETHER: u64 = 8
+
 /// Garmin refuses a range it finds too long with a 400 that gives neither the reason nor the
 /// length it would accept. So a 400 halves the days asked for until Garmin agrees or a single day
 /// is refused, and the answers are joined into one list.
+///
+/// A length Garmin hasn't agreed to is asked for alone, because more requests of it would all be
+/// refused. After that the pieces go `PIECES_TOGETHER` at a time and not all at once, so that a
+/// long range can wait out a rate limit in each group, and a failure ends the run within one.
 priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let joined = std.bytes.Bytes.from_vec(b"[")
     let size = days.count
+    let agreed = false
     let done: u64 = 0
     while done < days.count {
-        size = std.num.min(size, days.count - done)
-        let path = days.path_of(done, size)
-        let response = only(session.get_all([path.clone()], reply))?
-        if response.status == 400 && size > 1 {
-            size -= size / 2
-            continue
+        let lengths: Vec<u64> = []
+        let paths: Vec<str> = []
+        let planned = done
+        while planned < days.count && lengths.len() < (if agreed { PIECES_TOGETHER } else { 1 }) {
+            lengths.push(std.num.min(size, days.count - planned))
+            paths.push(days.path_of(planned, lengths[lengths.len() - 1]))
+            planned += lengths[lengths.len() - 1]
         }
-        let body = accept(move response, path, session.token, session.key.source)?
-        if size == days.count {
-            return body
+        let next: u64 = 0
+        for answer in move session.get_all(paths, reply) {
+            let response = answer?
+            let length = lengths[next]
+            if response.status == 400 && length > 1 {
+                size = length - length / 2
+                agreed = false
+                break
+            }
+            let body = accept(move response, paths[next], session.token, session.key.source)?
+            if length == days.count {
+                return body
+            }
+            if !push_items(mut joined, body) {
+                fail Failure { message: "Garmin won't send ${days.count} days at once, and its answers for fewer days can't be joined. Ask for at most ${counted(length, "day")}" }
+            }
+            if done == 0 {
+                let requests = (days.count + length - 1) / length
+                std.sys.Stdio.eprintln("garm: Garmin won't send ${days.count} days at once, so this takes $requests requests of up to ${counted(length, "day")}")
+            }
+            done += length
+            agreed = true
+            next += 1
         }
-        if !push_items(mut joined, body) {
-            fail Failure { message: "Garmin won't send ${days.count} days at once, and its answers for fewer days can't be joined. Ask for at most ${counted(size, "day")}" }
-        }
-        if done == 0 {
-            let requests = (days.count + size - 1) / size
-            std.sys.Stdio.eprintln("garm: Garmin won't send ${days.count} days at once, so this takes $requests requests of up to ${counted(size, "day")}")
-        }
-        done += size
     }
     joined.push_byte(']')
     joined
