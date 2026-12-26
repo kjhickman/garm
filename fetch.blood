@@ -12,6 +12,16 @@ pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Byte
     }
 }
 
+/// The bodies of Garmin's answers to `paths`, asked for together. If any of them failed, this
+/// fails as the first of those did, in the order of `paths`.
+pub fn fetch_all(mut session: Session, paths: [str], reply: Reply) -> Vec<std.bytes.Bytes> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let bodies: Vec<std.bytes.Bytes> = []
+    for answer in move session.get_all(paths, reply) {
+        bodies.push(accept(answer?, paths[bodies.len()], session.token, session.key.source)?)
+    }
+    bodies
+}
+
 /// Garmin refuses a range it finds too long with a 400 that gives neither the reason nor the
 /// length it would accept. So a 400 halves the days asked for until Garmin agrees or a single day
 /// is refused, and the answers are joined into one list.

@@ -206,6 +206,63 @@ test "a saved token turned down partway through a range is replaced once" {
     }
 }
 
+test "a saved token turned down for some of a group is replaced once, and only those requests are sent again" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        let (old, new) = (token(2_000_000_000), token(2_000_000_001))
+        assert run(["today", "--date", "2026-12-26"]) == 0
+
+        Script.answer(200, new)
+        Script.answer_once(SLEEP, 401, "")
+        Script.answer_once(SUMMARY, 401, "")
+        assert run(["today", "--date", "2026-12-26"]) == 0
+        let (first, again) = (day_requests(old), day_requests(new))
+        let sent = Script.sent()
+        assert sent.len() == 14 && sent.slice(6, 11) == first
+        assert sent.slice(11, 14) == [EXCHANGE, again[1].clone(), again[3].clone()]
+        assert Script.groups() == [1, 5, 5, 1, 2]
+        let screen = day_with([])?.out
+        assert std.sys.Stdio.Capture.stdout_text()? == "$screen$screen"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        Script.answer(200, token(2_000_000_002))
+        Script.answer_once(HRV, 401, "")
+        Script.answer_path(ACTIVITIES, 401, "")
+        assert run(["today", "--date", "2026-12-26"]) == 1
+        assert Script.groups().slice(5, 8) == [5, 1, 2]
+        assert Script.sent().slice(14, 22).filter({ line => line == EXCHANGE }).len() == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "$screen$screen"
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("401 for $ACTIVITIES")
+    }
+}
+
+test "a new token turned down for some of a group isn't replaced" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        Script.answer_once(SLEEP, 401, "")
+        assert run(["today", "--date", "2026-12-26"]) == 1
+        assert Script.groups() == [1, 5]
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("401 for $SLEEP")
+    }
+}
+
+test "a key refused while a group waits fails the requests that needed it" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        assert run(["today", "--date", "2026-12-26"]) == 0
+        std.sys.Stdio.Capture.clear_stdout()
+
+        Script.answer(401, "")
+        Script.answer_once(SLEEP, 401, "")
+        assert run(["today", "--date", "2026-12-26"]) == 1
+        assert Script.groups() == [1, 5, 5, 1]
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.contains("401 for /personalapitoken-service/") && said.contains(KEY_PAGE)
+    }
+}
+
 test "only the user can read the saved token" {
     provide { std.sys.Fs = std.sys.SystemFs, std.sys.Env = std.sys.SystemEnv } {
         let home = std.r#test.TempDir.with_prefix("garm")?

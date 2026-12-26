@@ -39,8 +39,13 @@ priv fn day_with(changes: Vec<(str, u64, str)>) -> Ran fails { std.Malformed } {
             Script.answer_path(path, status, body)
         }
         let code = run(["today", "--date", "2026-12-26"])
-        Ran { code, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()?, sent: Script.sent() }
+        Ran { code, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()?, sent: Script.sent(), groups: Script.groups() }
     }
+}
+
+/// What `today` asks for about 2026-12-26 with `token`, in the order it asks.
+priv fn day_requests(token: str) -> Vec<str> {
+    ["GET $path Bearer $token" for path in [SETTINGS, SUMMARY, ACTIVITIES, SLEEP, HRV]]
 }
 
 /// The lines of a day that's full except for `body` at `path`.
@@ -90,6 +95,14 @@ test "each answer is asked for once, after one key exchange, even when the token
         expected.sort()
         assert sent == expected
     }
+}
+
+test "the five requests go out together, after the key exchange" {
+    let ran = day_with([])?
+    let expected: Vec<str> = [EXCHANGE]
+    expected.append_move(day_requests(token(2_000_000_000)))
+    assert ran.sent == expected
+    assert ran.groups == [1, 5]
 }
 
 test "without --date it's the day it is now, and the words work" {
@@ -192,6 +205,13 @@ test "one failed request and nothing is printed" {
             assert ran.code == 1 && ran.out == "" && ran.err.contains(path)
         }
     }
+}
+
+test "when several requests fail, the first of them is the one reported" {
+    let ran = day_with([(HRV, 500, "hrv failed"), (SUMMARY, 404, "summary failed"), (SLEEP, 503, "sleep failed")])?
+    assert ran.code == 1 && ran.out == "" && ran.groups == [1, 5]
+    assert ran.err.contains("404 for $SUMMARY") && ran.err.contains("summary failed")
+    assert !ran.err.contains("hrv failed") && !ran.err.contains("sleep failed")
 }
 
 test "every line over the activities fits in 80 columns" {

@@ -55,22 +55,28 @@ priv fn day_lines() -> Vec<Line> {
     ]
 }
 
-/// Prints what Garmin has about `date`, once every answer is in.
+/// Prints what Garmin has about `date`, once every answer is in. The requests go out together.
 pub fn show_day(date: std.time.Date) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
-    let units = units_from(fetch(mut session, .Path(PROFILE_SETTINGS.clone()), .Json)?)?
     let lines = day_lines()
+    let sources = endpoints()
+    sources.retain({ row => row.name == "activities" || lines.any({ line => line.source == row.name }) })
+    let paths: Vec<str> = [PROFILE_SETTINGS.clone()]
+    for row in sources {
+        paths.push(row.path_on(date))
+    }
+    let bodies = fetch_all(mut session, paths, .Json)?
+    let units = units_from(bodies[0])?
     let answers: Map<str, Vec<std.json.Value>> = Map.new()
     let activities = labelled("Activities", "none")
-    for row in endpoints() {
-        if lines.any({ line => line.source == row.name }) {
-            answers.insert(row.name.clone(), rows_on(mut session, row, date)?)
-        }
-        if row.name == "activities" && row.table is .Some(table) {
-            let found = rows_on(mut session, row, date)?
+    for i in 0..sources.len() {
+        let found = rows_of(sources[i], paths[i + 1], bodies[i + 1])?
+        if sources[i].name == "activities" && sources[i].table is .Some(table) {
             if !found.is_empty() {
                 activities = "\n${render(table, found, units)}"
             }
+        } else {
+            answers.insert(sources[i].name.clone(), found)
         }
     }
 
@@ -90,10 +96,9 @@ pub fn show_day(date: std.time.Date) needs { Transport, std.sys.Clock, std.sys.E
     std.sys.Stdio.write_out(screen)?
 }
 
-/// The rows in what `endpoint` says about `date`. An answer that isn't a list is one row.
-priv fn rows_on(mut session: Session, endpoint: Endpoint, date: std.time.Date) -> Vec<std.json.Value> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let path = endpoint.path_on(date)
-    let body = fetch(mut session, .Path(path.clone()), .Json)?
+/// The rows in `body`, which is what `endpoint` answered at `path`. An answer that isn't a list
+/// is one row.
+priv fn rows_of(endpoint: Endpoint, path: str, body: [u8]) -> Vec<std.json.Value> fails { Failure } {
     if body.is_empty() {
         return []
     }

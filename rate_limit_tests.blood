@@ -107,3 +107,48 @@ test "a rate limited key exchange doesn't repeat the key" {
         assert said.contains("[secret]") && !said.contains(KEY)
     }
 }
+
+test "rate limits on some of a group are waited out once, and only those requests are sent again" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        Script.answer_once(SLEEP, 429, limited("3").1)
+        Script.answer_once(SUMMARY, 429, limited("5").1)
+        assert run(["today", "--date", "2026-12-26"]) == 0
+        let asked = day_requests(token(2_000_000_000))
+        let sent = Script.sent()
+        assert sent.len() == 9 && sent.slice(1, 6) == asked
+        assert sent.slice(6, 9) == ["slept 5000 ms", asked[1].clone(), asked[3].clone()]
+        assert Script.groups() == [1, 5, 2]
+        assert std.sys.Stdio.Capture.stderr_text()? == "garm: rate limited by Garmin, waiting 5 seconds\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == day_with([])?.out
+    }
+}
+
+test "a group isn't waited for when one of its rate limits is too long or unclear" {
+    for unusable in [limited("91").1, "{}", ""] {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+            set_day()
+            Script.answer_once(SUMMARY, 429, limited("3").1)
+            Script.answer_once(HRV, 429, unusable)
+            assert run(["today", "--date", "2026-12-26"]) == 1
+            assert Script.sent().len() == 6 && Script.groups() == [1, 5]
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains("429 for $SUMMARY") && said.contains("3 seconds") && !said.contains("waiting")
+        }
+    }
+}
+
+test "a request of a group that's refused again after the wait is final" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        set_day()
+        Script.answer_once(ACTIVITIES, 429, limited("2").1)
+        Script.answer_path(SLEEP, 429, limited("4").1)
+        assert run(["today", "--date", "2026-12-26"]) == 1
+        let asked = day_requests(token(2_000_000_000))
+        assert Script.sent().slice(6, 9) == ["slept 4000 ms", asked[2].clone(), asked[3].clone()]
+        assert Script.groups() == [1, 5, 2]
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("429 for $SLEEP")
+    }
+}

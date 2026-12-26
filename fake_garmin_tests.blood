@@ -10,6 +10,8 @@ pub shareable service Script {
     fn answer(status: u64, body: str);
     /// Answers every GET of `path`, whatever is queued.
     fn answer_path(path: str, status: u64, body: str);
+    /// Answers the next GET of `path`, before anything else can.
+    fn answer_once(path: str, status: u64, body: str);
     /// Once the queue is empty, answers a range of up to `most` days with an item for each day, and
     /// a longer one the way Garmin does.
     fn answer_ranges(most: u64);
@@ -17,20 +19,27 @@ pub shareable service Script {
     fn note(event: str);
     /// Every request so far, as `METHOD path authorization`.
     fn sent() -> Vec<str>;
+    /// How many requests were sent together, each time any were.
+    fn groups() -> Vec<u64>;
 }
 
 priv struct Exchanges {
     answers: Vec<Response>
     by_path: Map<str, (u64, str)>
+    once: Vec<(str, u64, str)>
     most_days: Option<u64>
     sent: Vec<str>
+    groups: Vec<u64>
 }
 
 pub layer Transport.Scripted: Transport, Script {
-    let state: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { answers: [], by_path: Map.new(), most_days: .None, sent: [] })
+    let state: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { answers: [], by_path: Map.new(), once: [], most_days: .None, sent: [], groups: [] })
 
     fn send_all(requests: [Request]) -> Vec<Result<Response, Failure>> {
-        std.sync.Shared.with_mutex(state) { mut s => [try answer_to(mut s, request) for request in requests] }
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.groups.push(requests.len())
+            [try answer_to(mut s, request) for request in requests]
+        }
     }
 
     fn answer(status: u64, body: str) {
@@ -41,6 +50,10 @@ pub layer Transport.Scripted: Transport, Script {
 
     fn answer_path(path: str, status: u64, body: str) {
         std.sync.Shared.with_mutex(state) { mut s => s.by_path.insert(path.clone(), (status, body.clone())) }
+    }
+
+    fn answer_once(path: str, status: u64, body: str) {
+        std.sync.Shared.with_mutex(state) { mut s => s.once.push((path.clone(), status, body.clone())) }
     }
 
     fn answer_ranges(most: u64) {
@@ -54,6 +67,10 @@ pub layer Transport.Scripted: Transport, Script {
     fn sent() -> Vec<str> {
         std.sync.Shared.with_mutex(state) { mut s => s.sent.clone() }
     }
+
+    fn groups() -> Vec<u64> {
+        std.sync.Shared.with_mutex(state) { mut s => s.groups.clone() }
+    }
 }
 
 /// Notes `request` and answers it from the script.
@@ -66,6 +83,9 @@ priv fn answer_to(mut s: Exchanges, request: Request) -> Response fails { Failur
     // The real endpoint answers 406 unless this type is on offer.
     if request.path.starts_with("/download-service/") && !request.accept.contains("application/x-zip-compressed") {
         return Response { status: 406, body: std.bytes.Bytes.new() }
+    }
+    if s.once.find_index({ first => first.0 == request.path }) is .Some(i) && s.once.try_remove(i) is .Some(first) {
+        return Response { status: first.1, body: std.bytes.Bytes.from_vec(std.bytes.of_str(first.2)) }
     }
     if s.by_path.get_view(request.path) is .Some(found) {
         return Response { status: found.0, body: std.bytes.Bytes.from_vec(std.bytes.of_str(found.1)) }
@@ -123,6 +143,8 @@ pub struct Ran {
     pub err: str
     /// What Garmin was asked for, without the exchange of the key, and any sleeps in between.
     pub sent: Vec<str>
+    /// How many of those requests went together, each time any did.
+    pub groups: Vec<u64>
 }
 
 /// Runs `args` for a new user, against a Garmin that gives `answers` in order and then, with
@@ -139,12 +161,13 @@ pub fn ran_against(args: Vec<str>, answers: Vec<(u64, str)>, most_days: Option<u
             Script.answer_ranges(most)
         }
         let code = run(args)
-        let sent = Script.sent()
+        let (sent, groups) = (Script.sent(), Script.groups())
         Ran {
             code
             out: std.sys.Stdio.Capture.stdout_text()?
             err: std.sys.Stdio.Capture.stderr_text()?
             sent: if sent.is_empty() { sent } else { sent.slice(1, sent.len()) }
+            groups: if groups.is_empty() { groups } else { groups.slice(1, groups.len()) }
         }
     }
 }
