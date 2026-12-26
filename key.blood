@@ -72,6 +72,25 @@ pub fn log_out() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failur
     note_override()
 }
 
+/// Prints where the key is, once Garmin has traded it for a token. That's done even when there's a
+/// saved token, because a token that works doesn't show that the key still does.
+pub fn show_status() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+    let key = find_key()?
+    let _ = new_token(key)?
+    let path = key_path() ?? ""
+    let status = match key.source {
+        .Login => "Logged in. Garmin accepts the key in $path"
+        .Environment => {
+            // A key file that can't be used overrides nothing, and isn't needed here.
+            let overrides = try { saved_key()? is .Some(_) } catch {
+                Failure { .. } | std.sys.IoError { .. } => false
+            }
+            "Garmin accepts the key in $KEY_NAME${if overrides { ", which overrides the one in $path" } else { "" }}"
+        }
+    }
+    std.sys.Stdio.write_out("$status\n")?
+}
+
 priv fn note_override() needs { std.sys.Env, std.sys.Stdio } {
     if std.sys.Env.var_non_empty(KEY_NAME) is .Some(_) {
         std.sys.Stdio.eprintln("garmin: $KEY_NAME is set, and it overrides any saved key")

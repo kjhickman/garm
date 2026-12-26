@@ -1,6 +1,9 @@
 /// `garmin`: your own Garmin data, from a terminal.
 namespace garmin
 
+/// The same as in `package.blood`, which a program can't read. A test compares the two.
+pub const VERSION: str = "0.1.0"
+
 pub fn main() -> u8 needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
     run(std.os.args())
 }
@@ -12,6 +15,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
         match parse(args, std.time.local(std.sys.Clock.wall())?.date)? {
             .LogIn => log_in()?
             .LogOut => log_out()?
+            .Status => show_status()?
             .Read(job) => match job.output {
                 .Print => print(job)?
                 .PrintTable(table) => print_table(job, table)?

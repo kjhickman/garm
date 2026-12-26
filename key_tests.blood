@@ -385,3 +385,57 @@ test "logout deletes what it can and names what's left" {
         assert said.contains(KEY_FILE) && said.contains(TOKEN_FILE)
     }
 }
+
+test "status says which key Garmin accepts" {
+    let cases: Vec<(Option<str>, Option<str>, str)> = [
+        (.Some(KEY), .None, "Logged in. Garmin accepts the key in $KEY_FILE\n"),
+        (.None, .Some(KEY), "Garmin accepts the key in $KEY_NAME\n"),
+        (.Some("saved-key"), .Some(KEY), "Garmin accepts the key in $KEY_NAME, which overrides the one in $KEY_FILE\n"),
+        (.Some(" \n"), .Some(KEY), "Garmin accepts the key in $KEY_NAME\n"),
+        (.Some("not a key"), .Some(KEY), "Garmin accepts the key in $KEY_NAME\n"),
+    ]
+    for (in_file, in_environment, expected) in cases {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+            move_in()
+            if in_file is .Some(key) {
+                write_key_file(key)?
+            }
+            if in_environment is .Some(key) {
+                std.sys.Env.Test.set(KEY_NAME, key)
+            }
+            Script.answer(200, token(2_000_000_000))
+            assert run(["status"]) == 0
+            assert Script.sent() == [EXCHANGE]
+            assert std.sys.Stdio.Capture.stdout_text()? == expected
+            assert std.sys.Stdio.Capture.stderr_text()? == ""
+        }
+    }
+}
+
+test "status checks the key itself, even with a saved token" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        move_in()
+        std.sys.Stdio.Capture.feed_text(KEY)
+        Script.answer(200, token(2_000_000_000))
+        assert run(["login"]) == 0
+        std.sys.Stdio.Capture.clear_stderr()
+
+        Script.answer(401, "bad key $KEY")
+        assert run(["status"]) == 1
+        assert Script.sent() == [EXCHANGE, EXCHANGE]
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.contains("refused the API key") && said.contains("`garmin login` again") && !said.contains(KEY)
+        assert std.sys.Fs.read_text(KEY_FILE)? == "$KEY\n"
+    }
+}
+
+test "status without a key says how to log in" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        move_in()
+        assert run(["status"]) == 1
+        assert Script.sent().is_empty()
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("`garmin login`")
+    }
+}

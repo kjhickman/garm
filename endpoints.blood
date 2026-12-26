@@ -192,6 +192,7 @@ pub enum Output {
 pub enum Command {
     LogIn
     LogOut
+    Status
     Read(Job)
 }
 
@@ -215,6 +216,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
     match m.spec.command_name(cmd) {
         "login" => .LogIn
         "logout" => .LogOut
+        "status" => .Status
         name => {
             let .Some(i) = rows.find_index({ row => row.name == name }) else {
                 fail cli.refuse("garmin: no command given")
@@ -225,9 +227,10 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage 
 }
 
 priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
-    let s = cli.root("garmin", "Reads your own data from Garmin's Personal API and prints the JSON.")
+    let s = cli.with_version(cli.root("garmin", "Reads your own data from Garmin's Personal API and prints the JSON."), "garmin $VERSION")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "login", "Save your API key, typed at a prompt or piped in")
     let _ = cli.sub(mut s, cli.ROOT_CMD, "logout", "Delete the saved key and token")
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "status", "Check that Garmin accepts your key, and show where the key is")
     for row in rows {
         let cmd = cli.sub(mut s, cli.ROOT_CMD, row.name.clone(), row.help.clone())
         match row.params {
