@@ -26,7 +26,7 @@ pub struct Response {
     pub body: std.bytes.Bytes
 }
 
-pub service Transport default Transport.Curl {
+pub service Transport {
     /// Sends `request` once and answers whatever status Garmin gives. Fails when no answer came.
     fn send(request: Request) -> Response fails { Failure };
 }
@@ -58,79 +58,86 @@ pub fn seconds_to_wait(body: [u8]) -> Option<u64> {
     .Some(std.num.max(std.f64.ceil(seconds).to_u64(), 1))
 }
 
-/// The system's `curl`. Blood's own TLS is unaudited, and these requests carry a credential.
-pub layer Transport.Curl: Transport needs { std.sys.Process } {
-    fn send(request: Request) -> Response fails { Failure } {
-        curl(request)?
-    }
-}
-
 priv const HOST: str = "https://personal.connectapi.garmin.com"
 
-priv fn curl(request: Request) -> Response needs { std.sys.Process } fails { Failure } {
-    let config = curl_config(request)?
-    let answer = std.bytes.Bytes.new()
-    let finished = try { run_curl(config, mut answer)? } catch {
-        std.sys.IoError { kind, .. } => fail Failure { message: "can't run curl: ${kind.message()}" }
+/// The most bytes of one answer that are read, which is as many as Blood's client holds at once.
+/// Its own limit of 8 MiB is less than the file of a long activity.
+priv const MOST_BYTES: u64 = http.CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES
+
+/// Blood's own HTTP client, with nothing added that follows a redirect or tries again.
+pub layer Transport.Http: Transport needs { http.Client } {
+    fn send(request: Request) -> Response fails { Failure } {
+        let asked = prepared(request)?
+        let answer = http.Client.execute(asked) catch {
+            error => fail unanswered(request, error)
+        }
+        Response { status: answer.status.to_u64(), body: std.bytes.Bytes.from_vec(answer.body) }
     }
-    if !(finished.status is .Code(0)) {
-        fail Failure { message: "no answer from Garmin: ${finished.stderr.trim()}" }
-    }
-    split_status(move answer)?
 }
 
-/// Runs `curl` with `config` on its standard input, where `ps` can't show it, and collects its
-/// standard output byte for byte.
-priv fn run_curl(config: str, mut answer: std.bytes.Bytes) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    let command = std.sys.command("curl")
-    // curl reads ~/.curlrc unless --disable comes first.
-    for argument in ["--disable", "--config", "-"] {
-        std.sys.arg(mut command, argument)
+priv const CONNECT_SECONDS: u64 = 10
+
+/// `request` as Blood's client sends it, with the two limits curl had: `CONNECT_SECONDS` to
+/// connect, and `max_seconds` for all of it.
+priv fn prepared(request: Request) -> http.ClientRequest fails { Failure } {
+    let refusal = Failure { message: "refusing to send a control character to Garmin" }
+    if std.bytes.of_str(request.path).any({ b => b < ' ' || b == 127 }) {
+        fail refusal
     }
-    let child = std.sys.spawn_stdin(command)?
-    let exchanged = try converse(mut child, config, mut answer)
-    let finished = std.sys.PipeChild.close(move child)?
-    // When curl gives up early the broken pipe is only a symptom; its exit status says why.
-    if finished.status is .Code(0) {
-        exchanged?
+    let url = "$HOST${request.path}"
+    let bare = match request.method {
+        .Get => http.ClientRequest.get(url)
+        .Post => http.ClientRequest.post(url)
     }
-    finished
+    let limited = bare
+        .with_timeout(http.ClientTimeout { connect_ms: CONNECT_SECONDS * 1000, headers_ms: 0, total_ms: request.max_seconds * 1000, idle_ms: 0 })
+        .with_max_response_bytes(MOST_BYTES)
+    try {
+        limited.with_header("Authorization", request.authorization.expose())?.with_header("Accept", request.accept)?
+    } catch {
+        _ => fail refusal
+    }
 }
 
-priv fn converse(mut child: std.sys.PipeChild, config: str, mut answer: std.bytes.Bytes) needs { std.sys.Process } fails { std.sys.IoError } {
-    child.write_all(std.bytes.of_str(config))?
-    child.close_stdin()
-    while child.read_some(mut answer)? > 0 {}
+/// Why `request` got no answer. The client doesn't repeat what it sent, and the credential is cut
+/// out in case it ever does.
+priv fn unanswered(request: Request, error: http.ClientError) -> Failure {
+    let why = plain_reason(request, error) ?? error.describe()
+    Failure { message: "no answer from Garmin: ${why.replace(request.authorization.expose(), "[secret]")}" }
 }
 
-/// `request` as a curl config file. The write-out line puts the status after the body.
-priv fn curl_config(request: Request) -> str fails { Failure } {
-    let config = "silent\nshow-error\ngloboff\nproto = \"=https\"\nconnect-timeout = 10\nmax-time = ${request.max_seconds}\nwrite-out = \"\\n%{http_code}\"\n"
-    push_setting(mut config, "url", "$HOST${request.path}")?
-    push_setting(mut config, "header", "Authorization: ${request.authorization.expose()}")?
-    push_setting(mut config, "header", "Accept: ${request.accept}")?
-    if request.method is .Post {
-        push_setting(mut config, "data", "")?
-    }
-    config
+/// The reasons that the person at the keyboard can do something about, in plain words. `.None`
+/// leaves the rest in the client's own.
+priv fn plain_reason(request: Request, error: http.ClientError) -> Option<str> {
+    let .Request { kind, .. } = error else { return .None }
+    .Some(match kind {
+        .Dns { host, .. } => "there's no address for $host. Check your connection"
+        .PrivateAddress { host, addr } => "$host leads to $addr, which is a private address"
+        .Timeout { phase } => match phase {
+            .Connect => "no connection within ${counted(CONNECT_SECONDS, "second")}"
+            _ => "no full answer within ${counted(request.max_seconds, "second")}"
+        }
+        .Tls { kind: fault, .. } => match fault {
+            .HostnameMismatch => "the server's certificate is for another site"
+            .UnknownCa => "the server's certificate isn't signed by an authority this computer trusts"
+            .Expired => "the server's certificate isn't valid today. Check this computer's clock"
+            _ => return .None
+        }
+        _ => return .None
+    })
 }
 
-/// Appends `name = "value"`, quoted so that `value` can't end the string or start a new setting.
-priv fn push_setting(mut config: str, name: str, value: str) fails { Failure } {
-    if std.bytes.of_str(value).any({ b => b < ' ' || b == 127 }) {
-        fail Failure { message: "refusing to send a control character to Garmin" }
-    }
-    let quoted = value.replace("\\", "\\\\").replace("\"", "\\\"")
-    config.push("$name = \"$quoted\"\n")
-}
+priv const ROOTS_FILE: str = "/etc/ssl/cert.pem"
 
-/// Splits what curl printed into the body and the status line after it.
-priv fn split_status(move answer: std.bytes.Bytes) -> Response fails { Failure } {
-    let status: Option<u64> = .None
-    if std.bytes.rfind_byte(answer, '\n') is .Some(end) {
-        status = (try std.num.parse_u64(std.text.from_utf8_lossy(answer.view_of()[end + 1..]))).ok()
-        answer.truncate(end)
+/// The certificates the system's `curl` trusts, from the file it reads. Asking the macOS Keychain,
+/// as Blood does by default, takes 185 ms of every run, and this file takes 1.5 ms. Without the
+/// file it's Blood's default after all.
+pub layer RootsFile: std.sys.TlsRoots needs { std.sys.Fs, std.sys.TlsRoots } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        let bundle = std.sys.Fs.read(ROOTS_FILE) ?? []
+        if bundle.is_empty() {
+            return std.sys.TlsRoots.system_roots()?
+        }
+        .Pem { bytes: std.bytes.Bytes.from_vec(bundle) }
     }
-    let .Some(code) = status else { fail Failure { message: "curl didn't report a status" } }
-    Response { status: code, body: answer }
 }

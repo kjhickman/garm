@@ -1,31 +1,153 @@
 namespace garm
 
+priv const CREDENTIAL: str = "Bearer token-that-must-stay-secret"
+
 priv fn request(path: str, authorization: str) -> Request {
     Request { method: .Get, path: path.clone(), authorization: std.Redacted.new(authorization.clone()), accept: "application/json", max_seconds: 30 }
 }
 
-test "curl is told the host, the limits and the credential" {
-    let lines = curl_config(request("/x?a=1", "Bearer t"))?.lines()
-    for line in ["url = \"https://personal.connectapi.garmin.com/x?a=1\"", "header = \"Authorization: Bearer t\"", "proto = \"=https\"", "connect-timeout = 10", "max-time = 30"] {
-        assert lines.contains(line)
+/// Makes Garmin answer every request with `status` and `body`.
+priv fn answer_all(status: u16, body: Vec<u8>) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.set_default_reply(.Some(.Ok { status, body: body.clone() }))
+}
+
+test "a request goes to Garmin's host over HTTPS, with its credential and its limits" {
+    provide { http.Client.Stub(.empty()), Transport.Http } {
+        answer_all(200, b"[1]")
+        let response = Transport.send(request("/x?a=1&b=%20", CREDENTIAL))?
+        assert response.status == 200 && response.body.into_vec() == b"[1]"
+
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].method == .Get && sent[0].url == "https://personal.connectapi.garmin.com/x?a=1&b=%20"
+        assert sent[0].headers.get("Authorization") == .Some(CREDENTIAL)
+        assert sent[0].headers.get("Accept") == .Some("application/json")
+        assert sent[0].headers.len() == 2
+        assert sent[0].timeout == http.ClientTimeout { connect_ms: 10_000, headers_ms: 0, total_ms: 30_000, idle_ms: 0 }
+        assert sent[0].max_response_bytes == 256 * 1024 * 1024
     }
 }
 
-test "a value can't break out of its curl setting" {
-    let config = curl_config(request("/x\" \\", "Bearer t"))?
-    assert config.lines().contains("url = \"https://personal.connectapi.garmin.com/x\\\" \\\\\"")
-
-    for bad in ["t\nurl = \"https://evil.example\"", "t\r", "t\0", "t\x7f"] {
-        assert (try curl_config(request("/x", bad))).is_err()
+test "a POST has an empty body, and a download gets its two minutes" {
+    provide { http.Client.Stub(.empty()), Transport.Http } {
+        answer_all(200, b"")
+        let exchange = Request { method: .Post, path: "/token", authorization: std.Redacted.new("ApiKey k"), accept: "*/*", max_seconds: 120 }
+        let _ = Transport.send(exchange)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].method == .Post && sent[0].body.is_empty()
+        assert sent[0].headers.get("Accept") == .Some("*/*") && sent[0].headers.len() == 2
+        assert sent[0].timeout.total_ms == 120_000 && sent[0].timeout.connect_ms == 10_000
     }
 }
 
-test "the status is the last line and the body is everything before it" {
-    let binary = std.bytes.Bytes.from_vec(b"PK\x00\xff\n\n\n200")
-    let response = split_status(move binary)?
-    assert response.status == 200
-    assert response.body.into_vec() == b"PK\x00\xff\n\n"
+test "an answer comes back byte for byte, whatever its status" {
+    provide { http.Client.Stub(.empty()), Transport.Http } {
+        answer_all(200, b"PK\x00\xff\n\n")
+        assert Transport.send(request("/zip", CREDENTIAL))?.body.into_vec() == b"PK\x00\xff\n\n"
 
-    let empty = split_status(std.bytes.Bytes.from_vec(b"\n204"))?
-    assert empty.status == 204 && empty.body.is_empty()
+        for status in [204u16, 400, 401, 429, 500] {
+            answer_all(status, b"")
+            let empty = Transport.send(request("/x", CREDENTIAL))?
+            assert empty.status == status.to_u64() && empty.body.is_empty()
+        }
+    }
+}
+
+test "a redirect is an answer, and isn't followed" {
+    provide { http.Client.Stub(.empty()), Transport.Http } {
+        let elsewhere = http.ClientHeaders.new()
+        elsewhere.set("Location", "https://evil.example/new")?
+        answer_all(200, b"followed")
+        for status in [301u16, 302, 303, 307, 308] {
+            http.ClientStubCtrl.clear_requests()
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/old/$status" }, status, elsewhere.clone(), b"moved"))
+            let response = Transport.send(request("/old/$status", CREDENTIAL))?
+            assert response.status == status.to_u64() && response.body.into_vec() == b"moved"
+            assert http.ClientStubCtrl.requests().len() == 1
+        }
+    }
+}
+
+test "a control character is never sent" {
+    provide { http.Client.Stub(.empty()), Transport.Http } {
+        answer_all(200, b"")
+        for bad in ["t\nX-Evil: 1", "t\r", "t\0", "t\x7f", "t\x1b"] {
+            assert (try Transport.send(request("/x", bad))).is_err()
+            assert (try Transport.send(request("/x$bad", CREDENTIAL))).is_err()
+            let accepts = Request { method: .Get, path: "/x", authorization: std.Redacted.new(CREDENTIAL.clone()), accept: bad.clone(), max_seconds: 30 }
+            assert (try Transport.send(accepts)).is_err()
+        }
+        assert http.ClientStubCtrl.requests().is_empty()
+
+        let _ = Transport.send(request("/x", CREDENTIAL))?
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+/// What the user is told when the client fails with `reason`.
+priv fn told(reason: http.RequestError) -> str {
+    provide { http.Client.Stub(.empty()), Transport.Http } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Err { kind: reason.clone() }))
+        let message = try { let _ = Transport.send(request("/x", CREDENTIAL))?; "" } catch {
+            Failure { message } => message
+        }
+        assert http.ClientStubCtrl.requests().len() == 1
+        message
+    }
+}
+
+test "when no answer comes, the reason is one the user can act on" {
+    let reasons: Vec<(http.RequestError, str)> = [
+        (.Dns { host: "personal.connectapi.garmin.com", detail: "no address found" }, "no address for personal.connectapi.garmin.com"),
+        (.PrivateAddress { host: "personal.connectapi.garmin.com", addr: "10.0.0.1" }, "10.0.0.1, which is a private address"),
+        (.Timeout { phase: .Connect }, "within 10 seconds"),
+        (.Timeout { phase: .Total }, "within 30 seconds"),
+        (.Tls { kind: .HostnameMismatch, detail: "" }, "certificate is for another site"),
+        (.Tls { kind: .UnknownCa, detail: "" }, "certificate isn't signed by an authority this computer trusts"),
+        (.Tls { kind: .Expired, detail: "" }, "certificate isn't valid today"),
+        (.Tls { kind: .Handshake, detail: "alert 40" }, "alert 40"),
+        (.Connect { detail: "connection refused" }, "connection refused"),
+    ]
+    for (reason, clue) in reasons {
+        let message = told(reason)
+        assert message.starts_with("no answer from Garmin: ") && message.contains(clue)
+        assert message.lines().len() == 1
+    }
+}
+
+test "no reason repeats the credential, even when the client does" {
+    let reasons: Vec<http.RequestError> = [
+        .Dns { host: CREDENTIAL, detail: CREDENTIAL },
+        .PrivateAddress { host: CREDENTIAL, addr: CREDENTIAL },
+        .Tls { kind: .Protocol, detail: "sent Authorization: $CREDENTIAL" },
+        .Transport { detail: "GET /x\r\nAuthorization: $CREDENTIAL\r\n" },
+        .BodyRead { detail: CREDENTIAL },
+    ]
+    for reason in reasons {
+        let message = told(reason)
+        assert message.starts_with("no answer from Garmin: ") && message.contains("[secret]")
+        assert !message.contains("token-that-must-stay-secret")
+    }
+}
+
+/// The certificates `RootsFile` gives, as text.
+priv fn roots() -> str needs { std.sys.TlsRoots } fails { std.sys.IoError, std.Malformed } {
+    match std.sys.TlsRoots.system_roots()? {
+        .Pem { bytes } => bytes.to_str()?
+        .Der { .. } => "not a file"
+    }
+}
+
+test "the certificates come from the system's file, or from Blood when it has none" {
+    provide { std.sys.MemFs, std.sys.TlsRoots.Test, RootsFile } {
+        std.sys.TlsRoots.Test.set_pem(std.bytes.of_str("from Blood"))
+        assert roots()? == "from Blood"
+
+        std.sys.Fs.make_dir_all("/etc/ssl")?
+        std.sys.write_text("/etc/ssl/cert.pem", "")?
+        assert roots()? == "from Blood"
+
+        std.sys.write_text("/etc/ssl/cert.pem", "from the file")?
+        assert roots()? == "from the file"
+    }
 }
