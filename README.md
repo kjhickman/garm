@@ -1,6 +1,6 @@
 # garmin
 
-`garmin` reads your own data from Garmin's Personal API. It prints the JSON, so you can use it in a script, or a table if you ask for one. It's written in [Blood](https://github.com/anomalyco/blood).
+`garmin` reads your own data from Garmin's Personal API. `garmin today` shows a day on one screen. The endpoint commands print JSON that you can use in a script, and some of them print a table if you ask for one. It's written in [Blood](https://github.com/anomalyco/blood).
 
 ## Install it
 
@@ -19,7 +19,9 @@ Blood breaks compatibility between releases, so `package.blood` pins the version
 1. Create a key on [Garmin's Personal API token page](https://connect.garmin.com/app/settings/personalApiToken).
 2. Run `garmin login` and paste the key. The terminal doesn't show it.
 
-`garmin` checks the key with Garmin and saves it, so you can run commands from any directory. You can also pipe the key in, for example with `pbpaste | garmin login`. Keys expire. When yours does, create a new one and run `garmin login` again.
+`garmin` checks the key with Garmin and saves it, so you can run commands from any directory. You can also pipe the key in, for example with `pbpaste | garmin login`. Keys expire, and Garmin doesn't say when. When yours does, create a new one and run `garmin login` again.
+
+`garmin status` checks your key with Garmin and says where the key is.
 
 `garmin` saves the key in `$XDG_CONFIG_HOME/garmin/connect-personal-api-key`, or in `~/.config/garmin/connect-personal-api-key` if that variable isn't set. The file isn't encrypted, but only your user can read it. Garmin's own Python client keeps its key in the same file, so the two share a login.
 
@@ -30,17 +32,48 @@ In a script, you can set `GARMIN_API_KEY` instead. When it's set, `garmin` uses 
 ## Use it
 
 ```sh
-garmin sleep                                      # today
+garmin today                                      # your day on one screen
+garmin today --date yesterday
+garmin sleep                                      # today, as JSON
 garmin sleep --date 2026-03-01
 garmin steps                                      # the last 7 days
 garmin steps --from 2026-02-01 --to 2026-02-28    # both days included
 garmin steps --date 2026-02-14                    # just that day
-garmin activities --limit 5 --type running
 garmin activity-download 1234567890 -o run.zip
 garmin get '/usersummary-service/usersummary/daily?calendarDate=2026-03-01'
 ```
 
-`garmin` on its own lists every command, and `garmin COMMAND --help` lists its options. `garmin get` reads any other GET endpoint.
+A date is `YYYY-MM-DD`, `today` or `yesterday`. `garmin` on its own lists every command, and `garmin COMMAND --help` lists its options. `garmin get` reads any other GET endpoint.
+
+### See your day
+
+```console
+$ garmin today
+Saturday, December 26, 2026
+
+Sleep         7h 32m, score 82
+              deep 1h 10m, light 4h 2m, REM 1h 40m, awake 20m
+HRV           62 ms, balanced, 7-day average 60
+Resting HR    52, 7-day average 53
+Body Battery  64 latest, high 91, low 40
+Stress        28 average
+Steps         8214 of 9000, 3.91 mi
+
+Start                      ID  Type     Distance (mi)  Time  Avg HR  Name
+2026-12-26 07:02  12345678901  running           3.11   28m     151  Morning Run
+```
+
+`garmin` leaves out values that Garmin doesn't have, and shows `-` for a line without any. The screen takes five requests. If one of them fails, you get an error and no screen.
+
+### Find activities
+
+```sh
+garmin activities --search hill --table
+garmin activities --type running --min-distance 10km --sort distance
+garmin activities --from 2026-01-01 --min-duration 45m --max-duration 1h30m
+```
+
+You can combine every filter. A distance needs its unit, `km` or `mi`. A duration is in whole hours, minutes, or both. `--sort` takes `date`, `distance` or `duration`, and puts the newest, farthest or longest first. `--reverse` turns the order around. Activities without a distance come last when you sort by distance, in either order, and the distance filters leave them out.
 
 To print the name and ID of your latest activities:
 
@@ -70,13 +103,13 @@ Date        Steps  Goal  Distance (mi)
 2026-02-03   6048  9060           2.87
 ```
 
-Units follow the measurement system set in your Garmin account: kilometers and kilograms for metric, miles and pounds for statute (US or UK). To switch, change the setting in Garmin Connect. The next table uses the new units. `garmin` never converts the JSON.
+Units, here and in `garmin today`, follow the measurement system set in your Garmin account: kilometers and kilograms for metric, miles and pounds for statute (US or UK). To switch, change the setting in Garmin Connect. The next command uses the new units. `garmin` never converts the JSON.
 
 These commands have tables: `activities`, `body-battery`, `daily-summaries`, `hrv-summaries`, `sleep-summaries`, `steps`, `stress` and `weight-measurements`. A `-` means Garmin has no value. In `daily-summaries`, `BB` is Body Battery. If there's nothing to show, `garmin` says so on stderr and exits with 0.
 
 ### Output and exit codes
 
-JSON goes to stdout exactly as Garmin sent it, plus a newline. If a [long range](#read-a-long-range) took several requests, you get one list, and each item in it is exactly as Garmin sent it. Messages go to stderr. If Garmin has nothing for a day, some endpoints send an empty answer, and `garmin` prints nothing unless you asked for a table.
+`today`, `status` and `--table` print text to stdout. JSON goes there exactly as Garmin sent it, plus a newline. If a [long range](#read-a-long-range) took several requests, you get one list, and each item in it is exactly as Garmin sent it. Messages go to stderr. If Garmin has nothing for a day, some endpoints send an empty answer, and `garmin` prints nothing unless you asked for a table.
 
 | Exit code | Meaning |
 |---|---|
@@ -88,7 +121,7 @@ JSON goes to stdout exactly as Garmin sent it, plus a newline. If a [long range]
 
 Garmin trades your key for a token that lasts 24 hours. `garmin` saves the token in `$XDG_CACHE_HOME/garmin/token.json`, or in `~/.cache/garmin/token.json` if that variable isn't set. Only your user can read the file. It holds the token, its expiry time, and a SHA-256 hash of the key, but not the key.
 
-`garmin` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. If Garmin turns down a saved token, `garmin` replaces it and tries once more. The only other request it sends again is one that hit a [rate limit](#rate-limits). You can delete the file at any time, and `garmin logout` deletes it too.
+`garmin` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. `garmin status` always asks for a new one, because that checks the key. If Garmin turns down a saved token, `garmin` replaces it and tries once more. The only other request it sends again is one that hit a [rate limit](#rate-limits). You can delete the file at any time, and `garmin logout` deletes it too.
 
 ## Why it runs curl
 
@@ -116,3 +149,5 @@ Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, pat
 ```
 
 `field` is where each row of the answer keeps the value, with dots between nested keys. `kind` says what the value is and the unit Garmin sends it in. `Kind`, in `tables.blood`, lists them. A distance or weight column converts itself and adds its unit to the heading. If the list of rows is under a key instead of at the top of the answer, name the key with `rows: "data"`. Add a sample answer and its table to `samples()` in `tables_tests.blood`, because the tests fail without one.
+
+The lines of `garmin today` are a list too, in `day_lines()` in `today.blood`.
