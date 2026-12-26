@@ -1,8 +1,5 @@
-/// The API key, and the day-long tokens Garmin trades it for.
+/// The day-long tokens Garmin trades an API key for.
 namespace garmin
-
-pub const KEY_NAME: str = "GARMIN_API_KEY"
-pub const KEY_PAGE: str = "https://connect.garmin.com/app/settings/personalApiToken"
 
 priv const TOKEN_PATH: str = "/personalapitoken-service/personal-api/personal-api-key/token"
 
@@ -17,25 +14,10 @@ priv struct SavedToken {
     key_sha256: str
 }
 
-/// The key from the environment, or else from `.env` in the current directory.
-pub fn find_key() -> std.Redacted<str> needs { std.sys.Env, std.sys.Fs } fails { Failure } {
-    if std.sys.Env.var_non_empty(KEY_NAME) is .Some(key) {
-        return std.Redacted.new(key.clone())
-    }
-    let settings = try { config.load_dotenv_file(".env", true)? } catch {
-        e => fail Failure { message: "can't use .env: $e" }
-    }
-    let key = settings.get_str(KEY_NAME) ?? ""
-    if key.is_empty() {
-        fail Failure { message: "no API key: $KEY_NAME isn't set in the environment or in ./.env. Create a key at $KEY_PAGE" }
-    }
-    std.Redacted.new(key.to_owned())
-}
-
 /// One run's sign-in. Every request of the run shares it, so the key is traded once even when the
 /// token can't be saved.
 pub struct Session {
-    priv key: std.Redacted<str>
+    priv key: Key
     priv token: std.Redacted<str>
     /// Whether the token is from an earlier run. Garmin may have dropped such a token since, so a
     /// 401 is worth a new one.
@@ -43,9 +25,9 @@ pub struct Session {
 }
 
 /// Signs in with the token from an earlier run when there's a good one, or else with a new one.
-pub fn sign_in() -> Session needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+pub fn sign_in() -> Session needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let key = find_key()?
-    if saved_token(key) is .Some(token) {
+    if saved_token(key.secret) is .Some(token) {
         return Session { key, token, saved: true }
     }
     let token = new_token(key)?
@@ -73,30 +55,37 @@ priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
 }
 
 /// Trades `key` for a token and saves it for the next run.
-priv fn new_token(key: std.Redacted<str>) -> std.Redacted<str> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+priv fn new_token(key: Key) -> std.Redacted<str> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let response = send_patiently(Request {
         method: .Post
         path: TOKEN_PATH.clone()
-        authorization: std.Redacted.new("ApiKey ${key.expose()}")
+        authorization: std.Redacted.new("ApiKey ${key.secret.expose()}")
         accept: "*/*"
         max_seconds: 30
     })?
-    let token = std.text.from_utf8_lossy(accept(move response, TOKEN_PATH, key)?).trim()
+    let token = std.text.from_utf8_lossy(accept(move response, TOKEN_PATH, key.secret, key.source)?).trim()
     let .Some(expires_at) = expiry(token) else {
         fail Failure { message: "Garmin's answer to the API key wasn't a token" }
     }
-    save_token(SavedToken { token: token.clone(), expires_at, key_sha256: fingerprint(key) })
+    save_token(SavedToken { token: token.clone(), expires_at, key_sha256: fingerprint(key.secret) })
     std.Redacted.new(token)
 }
 
 /// The body of a 2xx `response`. Any other status fails, with `secret` cut from what Garmin said.
-priv fn accept(move response: Response, path: str, secret: std.Redacted<str>) -> std.bytes.Bytes fails { Failure } {
+/// `source` is where the key behind `secret` came from.
+priv fn accept(move response: Response, path: str, secret: std.Redacted<str>, source: KeySource) -> std.bytes.Bytes fails { Failure } {
     let status = response.status
     if status >= 200 && status < 300 {
         return response.body
     }
     let message = match status {
-        401 => "Garmin refused the API key (401 for $path). It may have expired or been revoked. Check it at $KEY_PAGE"
+        401 => {
+            let remedy = match source {
+                .Environment => "update $KEY_NAME"
+                .Saved => "save it in place of the old one"
+            }
+            "Garmin refused the API key (401 for $path). It may have expired or been revoked. Create one at $KEY_PAGE and $remedy"
+        }
         429 => {
             let wait = if seconds_to_wait(response.body) is .Some(seconds) { counted(seconds, "second") } else { "a while" }
             "rate limited by Garmin (429 for $path). Wait $wait and try again"
@@ -113,7 +102,7 @@ priv fn accept(move response: Response, path: str, secret: std.Redacted<str>) ->
 /// When `token` expires, in seconds since 1970. `.None` if it isn't a JWT that says so.
 priv fn expiry(token: str) -> Option<u64> {
     let parts = token.split(".")
-    if parts.len() != 3 || !std.bytes.of_str(token).all({ b => b > ' ' && b < 127 }) {
+    if parts.len() != 3 || !is_visible_ascii(token) {
         return .None
     }
     try {

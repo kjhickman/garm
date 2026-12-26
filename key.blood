@@ -1,0 +1,57 @@
+/// The API key: where it's kept between runs, and how it's found.
+namespace garmin
+
+pub const KEY_NAME: str = "GARMIN_API_KEY"
+pub const KEY_PAGE: str = "https://connect.garmin.com/app/settings/personalApiToken"
+
+/// An API key and where it came from, which decides what to do once Garmin refuses it.
+pub struct Key {
+    pub secret: std.Redacted<str>
+    pub source: KeySource
+}
+
+@derive(Copy)
+pub enum KeySource {
+    Environment
+    /// The key file.
+    Saved
+}
+
+/// The key from the environment, or else from the key file.
+pub fn find_key() -> Key needs { std.sys.Env, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    if std.sys.Env.var_non_empty(KEY_NAME) is .Some(key) {
+        return Key { secret: std.Redacted.new(key.clone()), source: .Environment }
+    }
+    let .Some(secret) = saved_key()? else {
+        fail Failure { message: "no API key. Create one at $KEY_PAGE and set $KEY_NAME" }
+    }
+    Key { secret, source: .Saved }
+}
+
+/// The key file. Garmin's own Python client keeps its key in the same place, so the two share it.
+priv fn key_path() -> Option<str> needs { std.sys.Env } {
+    .Some(std.path.join(std.sys.config_dir()?, "garmin/connect-personal-api-key"))
+}
+
+/// The key in the key file. `.None` if there's no file or nothing in it.
+priv fn saved_key() -> Option<std.Redacted<str>> needs { std.sys.Env, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let .Some(path) = key_path() else { return .None }
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return .None
+        _ => ?
+    }
+    let key = std.text.from_utf8_lossy(bytes).trim()
+    if key.is_empty() {
+        return .None
+    }
+    if !is_visible_ascii(key) {
+        fail Failure { message: "$path doesn't hold an API key" }
+    }
+    .Some(std.Redacted.new(key))
+}
+
+/// Whether `text` has only characters a key or a token can have: no spaces, no line breaks, no
+/// control characters.
+priv fn is_visible_ascii(text: str) -> bool {
+    std.bytes.of_str(text).all({ b => b > ' ' && b < 127 })
+}

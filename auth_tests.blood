@@ -125,31 +125,6 @@ test "a key Garmin turns down points to where keys are made" {
     }
 }
 
-test "the key comes from the environment first and .env second" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
-        set_scene()
-        std.sys.write_text(".env", "# mine\nOTHER=1\nGARMIN_API_KEY=\"from-dotenv\"\n")?
-        Script.answer(500, "")
-        assert run(["heart-rate-zones"]) == 1
-        std.sys.Env.Test.unset(KEY_NAME)
-        Script.answer(500, "")
-        assert run(["heart-rate-zones"]) == 1
-        let sent = Script.sent()
-        assert sent[0].ends_with(" ApiKey $KEY") && sent[1].ends_with(" ApiKey from-dotenv")
-    }
-}
-
-test "without a key nothing is sent, and the message says where to get one" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
-        set_scene()
-        std.sys.Env.Test.unset(KEY_NAME)
-        assert run(["heart-rate-zones"]) == 1
-        assert Script.sent().is_empty()
-        let said = std.sys.Stdio.Capture.stderr_text()?
-        assert said.contains(KEY_NAME) && said.contains(".env") && said.contains(KEY_PAGE)
-    }
-}
-
 test "no message repeats the key or the token, even when Garmin does" {
     let statuses: Vec<(u64, u64)> = [(400, 200), (401, 200), (200, 401), (200, 429), (200, 500)]
     for (exchange_status, data_status) in statuses {

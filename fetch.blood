@@ -6,7 +6,7 @@ pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Byte
     match query {
         .Path(path) => {
             let response = session.get(path, reply)?
-            accept(move response, path, session.token)?
+            accept(move response, path, session.token, session.key.source)?
         }
         .Range(days) => fetch_days(mut session, days, reply)?
     }
@@ -27,7 +27,7 @@ priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.
             size -= size / 2
             continue
         }
-        let body = accept(move response, path, session.token)?
+        let body = accept(move response, path, session.token, session.key.source)?
         if size == days.count {
             return body
         }

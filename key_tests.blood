@@ -1,0 +1,108 @@
+namespace garmin
+
+priv const KEY_FILE: str = "/home/me/.config/garmin/connect-personal-api-key"
+
+/// A new user with nothing in the environment but a home directory.
+priv fn move_in() needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("HOME", "/home/me")
+}
+
+priv fn write_key_file(text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/home/me/.config/garmin")?
+    std.sys.write_text(KEY_FILE, text)?
+}
+
+test "the key comes from the environment first and the key file second" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+        move_in()
+        write_key_file(" \n from-file\t\r\n\n")?
+        std.sys.Env.Test.set(KEY_NAME, KEY)
+        Script.answer(500, "")
+        assert run(["heart-rate-zones"]) == 1
+
+        std.sys.Env.Test.set(KEY_NAME, "")
+        Script.answer(500, "")
+        assert run(["heart-rate-zones"]) == 1
+
+        std.sys.Env.Test.unset(KEY_NAME)
+        Script.answer(500, "")
+        assert run(["heart-rate-zones"]) == 1
+
+        let sent = Script.sent()
+        assert sent.len() == 3 && sent[0] == EXCHANGE
+        assert sent[1].ends_with(" ApiKey from-file") && sent[2] == sent[1]
+    }
+}
+
+test "the key file follows XDG_CONFIG_HOME" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+        move_in()
+        write_key_file("from-home")?
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/etc/me")
+        std.sys.Fs.make_dir_all("/etc/me/garmin")?
+        std.sys.write_text("/etc/me/garmin/connect-personal-api-key", "from-xdg\n")?
+        Script.answer(500, "")
+        assert run(["heart-rate-zones"]) == 1
+        assert Script.sent().len() == 1 && Script.sent()[0].ends_with(" ApiKey from-xdg")
+    }
+}
+
+test "without a key nothing is sent, and the message says how to log in" {
+    for text in ["", "\n", " \t\r\n"] {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+            move_in()
+            std.sys.write_text(".env", "GARMIN_API_KEY=from-dotenv\n")?
+            if !text.is_empty() {
+                write_key_file(text)?
+            }
+            assert run(["heart-rate-zones"]) == 1
+            assert Script.sent().is_empty()
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains(KEY_NAME) && !said.contains(".env")
+        }
+    }
+}
+
+test "a key file that can't be used is an error that names it" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+        move_in()
+        std.sys.Fs.make_dir_all(KEY_FILE)?
+        assert run(["heart-rate-zones"]) == 1
+        assert Script.sent().is_empty()
+        assert std.sys.Stdio.Capture.stderr_text()?.contains(KEY_FILE)
+    }
+    for text in ["two words", "two\nlines", "caf\u{e9}", "a\x1bb"] {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+            move_in()
+            write_key_file(text)?
+            assert run(["heart-rate-zones"]) == 1
+            assert Script.sent().is_empty()
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains(KEY_FILE) && !said.contains(text)
+        }
+    }
+}
+
+test "what to do about a refused key depends on where it came from" {
+    let refusals: Vec<Vec<u64>> = [[401], [200, 401]]
+    for from_file in [false, true] {
+        for statuses in refusals {
+            provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, std.sys.Stdio.Capture } {
+                move_in()
+                if from_file {
+                    write_key_file(KEY)?
+                } else {
+                    std.sys.Env.Test.set(KEY_NAME, KEY)
+                }
+                for status in statuses {
+                    Script.answer(status, if status == 200 { token(2_000_000_000) } else { "" })
+                }
+                assert run(["heart-rate-zones"]) == 1
+                let said = std.sys.Stdio.Capture.stderr_text()?
+                assert said.contains("expired") && said.contains(KEY_PAGE)
+                assert said.contains(KEY_NAME) == !from_file
+            }
+        }
+    }
+}
