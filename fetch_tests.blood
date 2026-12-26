@@ -1,0 +1,175 @@
+namespace garmin
+
+priv const METRIC: str = "{\"measurementSystem\":\"metric\"}"
+
+priv fn steps(from: str, to: str) -> Vec<str> {
+    ["steps", "--from", from.clone(), "--to", to.clone()]
+}
+
+/// The first and last day of each request in `ran`.
+priv fn asked(ran: Ran) -> Vec<str> {
+    [std.text.join(["$date" for date in dates_in(line)], " to ") for line in ran.sent]
+}
+
+test "a range Garmin sends at once is one request, printed as it came" {
+    let bodies: Vec<str> = ["[ {\"a\": 1.50} , 2 ]", "{\"hrvSummaries\": []}", "[]", "not json"]
+    for body in bodies {
+        let ran = ran_against(["hrv-summaries", "--from", "2025-03-03", "--to", "2026-03-02"], [(200, body.clone())], .None)?
+        assert ran.code == 0 && ran.out == "$body\n" && ran.err == ""
+        assert asked(ran) == ["2025-03-03 to 2026-03-02"]
+    }
+}
+
+test "a range Garmin won't send at once has every day once, in order" {
+    let ranges: Vec<(str, str, u64)> = [
+        ("2025-03-03", "2026-03-02", 365),
+        ("2023-12-30", "2024-03-01", 63),
+        ("2026-02-28", "2026-03-01", 2),
+    ]
+    for (from, to, days) in ranges {
+        let whole = ran_against(steps(from, to), [], .Some(days))?
+        assert whole.code == 0 && whole.sent.len() == 1
+        assert whole.out.split("calendarDate").len() == days + 1
+        for most in [1u64, 2, 3, 28, 31, 45, 364] {
+            if most < days {
+                let split = ran_against(steps(from, to), [], .Some(most))?
+                assert split.code == 0 && split.sent.len() > 1
+                assert split.out == whole.out
+            }
+        }
+    }
+}
+
+test "a refused range is halved until Garmin agrees, and that length is kept" {
+    let leap = ran_against(steps("2024-02-20", "2024-03-05"), [], .Some(4))?
+    assert asked(leap) == [
+        "2024-02-20 to 2024-03-05",
+        "2024-02-20 to 2024-02-27",
+        "2024-02-20 to 2024-02-23",
+        "2024-02-24 to 2024-02-27",
+        "2024-02-28 to 2024-03-02",
+        "2024-03-03 to 2024-03-05",
+    ]
+    assert ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(28))?.sent.len() == 4 + 16
+    assert ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(100))?.sent.len() == 2 + 4
+}
+
+test "a length refused partway is halved again, and the earlier days are kept" {
+    let shrunk = ran_against(steps("2026-02-25", "2026-03-04"), [(400, "{}"), (200, "[1]"), (400, "{}"), (200, "[2]"), (200, "[3]")], .None)?
+    assert shrunk.code == 0 && shrunk.out == "[1,2,3]\n"
+    assert asked(shrunk) == [
+        "2026-02-25 to 2026-03-04",
+        "2026-02-25 to 2026-02-28",
+        "2026-03-01 to 2026-03-04",
+        "2026-03-01 to 2026-03-02",
+        "2026-03-03 to 2026-03-04",
+    ]
+
+    let last_piece = ran_against(steps("2026-02-25", "2026-03-03"), [(400, "{}"), (200, "[1]"), (400, "{}"), (200, "[2]"), (200, "[3]")], .None)?
+    assert last_piece.code == 0 && last_piece.out == "[1,2,3]\n"
+    assert asked(last_piece).slice(2, 5) == ["2026-03-01 to 2026-03-03", "2026-03-01 to 2026-03-02", "2026-03-03 to 2026-03-03"]
+}
+
+test "a 400 that isn't about length ends at a single day" {
+    let year = ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(0))?
+    assert year.code == 1 && year.out == "" && year.err.contains("400")
+    assert year.sent.len() == 10
+    assert asked(year)[9] == "2025-03-03 to 2025-03-03"
+
+    let day = ran_against(["steps", "--date", "2026-03-02"], [], .Some(0))?
+    assert day.code == 1 && day.out == "" && day.err.contains("400")
+    assert day.sent.len() == 1
+}
+
+test "when a piece fails, nothing is printed and nothing more is asked" {
+    for status in [302u64, 401, 403, 404, 500, 503] {
+        for table in [false, true] {
+            let args = steps("2026-03-01", "2026-03-04")
+            if table {
+                args.push("--table")
+            }
+            let ran = ran_against(args, [(400, "{}"), (200, "[{\"totalSteps\":1}]"), (status, "why it failed")], .None)?
+            assert ran.code == 1 && ran.out == ""
+            assert ran.err.contains("$status") && ran.err.contains("why it failed")
+            assert ran.sent.len() == 3
+        }
+    }
+}
+
+test "joined items keep the text Garmin sent" {
+    let first = " [ {\"a\" : 1.50, \"b\":\"],[\\\"\\u00e9\\\\\"} ,\n1E3 ] "
+    let second = "[[1, 2],{\"c\": [ ],\"c\":-0.0},\"é, ]\",null]\n"
+    let ran = ran_against(steps("2026-03-01", "2026-03-02"), [(400, "{}"), (200, first), (200, second)], .None)?
+    assert ran.code == 0
+    assert ran.out == "[{\"a\" : 1.50, \"b\":\"],[\\\"\\u00e9\\\\\"},1E3,[1, 2],{\"c\": [ ],\"c\":-0.0},\"é, ]\",null]\n"
+}
+
+test "pieces with nothing in them add nothing" {
+    let args = steps("2026-03-01", "2026-03-04")
+    let some = ran_against(args, [(400, "{}"), (400, "{}"), (204, ""), (200, "[1]"), (200, "[ ]"), (200, "[2]")], .None)?
+    assert some.code == 0 && some.out == "[1,2]\n"
+
+    let none = ran_against(args, [(400, "{}"), (204, ""), (200, "[]")], .None)?
+    assert none.code == 0 && none.out == "[]\n"
+
+    args.push("--table")
+    let table = ran_against(args, [(400, "{}"), (204, ""), (200, "[]")], .None)?
+    assert table.code == 0 && table.out == "" && table.err.contains("nothing to show")
+}
+
+test "answers that aren't lists can't be joined" {
+    for body in ["{\"average\":1,\"days\":[1,2]}", "1", "<html>", "[1", "[1] [2]", "[1,]"] {
+        let ran = ran_against(steps("2026-03-01", "2026-03-04"), [(400, "{}"), (200, body.clone())], .None)?
+        assert ran.code == 1 && ran.out == "" && ran.sent.len() == 2
+        assert ran.err.contains("4 days") && ran.err.contains("at most 2 days")
+        assert ran.err.lines().len() == 1
+    }
+}
+
+test "a table is the same from one answer or several" {
+    let args = steps("2026-03-01", "2026-03-02")
+    args.push("--table")
+    let (first, second) = ("{\"calendarDate\":\"2026-03-01\",\"totalSteps\":7}", "{\"calendarDate\":\"2026-03-02\",\"totalSteps\":12345}")
+    let whole = ran_against(args, [(200, "[$first,$second]"), (200, METRIC.clone())], .None)?
+    let split = ran_against(args, [(400, "{}"), (200, "[$first]"), (200, "[$second]"), (200, METRIC.clone())], .None)?
+    assert split.code == 0 && split.out == whole.out
+    assert split.out.lines().len() == 3
+}
+
+test "one note says how many requests a long range takes" {
+    let year = ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(28))?
+    assert year.err.lines().len() == 1
+    for part in ["365 days", "16 requests", "23 days"] {
+        assert year.err.contains(part)
+    }
+
+    let shrinking = ran_against(steps("2026-02-25", "2026-03-04"), [(400, "{}"), (200, "[1]"), (400, "{}"), (200, "[2]"), (200, "[3]")], .None)?
+    assert shrinking.err.lines().len() == 1
+
+    let days = ran_against(steps("2026-03-01", "2026-03-02"), [], .Some(1))?
+    assert days.err.contains("2 days") && days.err.contains("1 day\n")
+}
+
+test "every range command splits, and no other command does" {
+    for row in endpoints() {
+        if row.params is .Range {
+            let ran = ran_against([row.name.clone(), "--from", "2026-03-01", "--to", "2026-03-02"], [(400, "{}"), (200, "[1]"), (200, "[2]")], .None)?
+            assert ran.code == 0 && ran.out == "[1,2]\n"
+            assert asked(ran) == ["2026-03-01 to 2026-03-02", "2026-03-01 to 2026-03-01", "2026-03-02 to 2026-03-02"]
+        }
+    }
+
+    let others: Vec<Vec<str>> = [
+        ["activities", "--from", "2026-03-01", "--to", "2026-03-02"],
+        ["sleep", "--date", "2026-03-01"],
+        ["menstrual-cycle-day-view", "--date", "2026-03-01"],
+        ["heart-rate-zones"],
+        ["activity", "42"],
+        ["activity-download", "42"],
+        ["get", "/usersummary-service/stats/steps/daily/2026-03-01/2026-03-02"],
+    ]
+    for other in others {
+        let ran = ran_against(other, [(400, "{}")], .None)?
+        assert ran.code == 1 && ran.out == "" && ran.sent.len() == 1
+    }
+}

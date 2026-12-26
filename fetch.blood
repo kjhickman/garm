@@ -1,0 +1,70 @@
+/// Garmin's whole answer to a query, however many requests that takes.
+namespace garmin
+
+/// The body of Garmin's answer to `query`.
+pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    match query {
+        .Path(path) => {
+            let response = session.get(path, reply)?
+            accept(move response, path, session.token)?
+        }
+        .Range(days) => fetch_days(mut session, days, reply)?
+    }
+}
+
+/// Garmin refuses a range it finds too long with a 400 that gives neither the reason nor the
+/// length it would accept. So a 400 halves the days asked for until Garmin agrees or a single day
+/// is refused, and the answers are joined into one list.
+priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let joined = std.bytes.Bytes.from_vec(b"[")
+    let size = days.count
+    let done: u64 = 0
+    while done < days.count {
+        size = std.num.min(size, days.count - done)
+        let path = days.path_of(done, size)
+        let response = session.get(path, reply)?
+        if response.status == 400 && size > 1 {
+            size -= size / 2
+            continue
+        }
+        let body = accept(move response, path, session.token)?
+        if size == days.count {
+            return body
+        }
+        if !push_items(mut joined, body) {
+            fail Failure { message: "Garmin won't send ${days.count} days at once, and its answers for fewer days can't be joined. Ask for at most ${counted(size, "day")}" }
+        }
+        if done == 0 {
+            let requests = (days.count + size - 1) / size
+            std.sys.Stdio.eprintln("garmin: Garmin won't send ${days.count} days at once, so this takes $requests requests of up to ${counted(size, "day")}")
+        }
+        done += size
+    }
+    joined.push_byte(']')
+    joined
+}
+
+/// Adds the items of `body` to the unfinished list `joined`, each in the text Garmin sent. Answers
+/// whether it could: `body` has to be a JSON list, or empty.
+priv fn push_items(mut joined: std.bytes.Bytes, body: [u8]) -> bool {
+    if body.is_empty() {
+        return true
+    }
+    let list = std.json.Cursor.new(body)
+    try {
+        while list.next_elem()? is .Some(item) {
+            if joined.len() > 1 {
+                joined.push_byte(',')
+            }
+            joined.push_bytes(item.raw()?)
+        }
+        list.at_end()
+    } catch {
+        std.json.Bad { .. } => false
+    }
+}
+
+/// `n` of `thing`, such as `1 day` or `2 days`.
+priv fn counted(n: u64, thing: str) -> str {
+    if n == 1 { "1 $thing" } else { "$n ${thing}s" }
+}

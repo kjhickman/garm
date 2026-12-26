@@ -31,7 +31,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
 
 priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
-    let body = fetch(mut session, job.path, .Json)?
+    let body = fetch(mut session, job.query, .Json)?
     if !body.is_empty() {
         body.push_byte('\n')
         std.sys.Stdio.write_out(body)?
@@ -42,17 +42,18 @@ priv const NO_ROWS: str = "garmin: Garmin has nothing to show for this"
 
 priv fn print_table(job: Job, table: Table) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
-    let body = fetch(mut session, job.path, .Json)?
+    let body = fetch(mut session, job.query, .Json)?
     if body.is_empty() {
         return std.sys.Stdio.eprintln(NO_ROWS)
     }
-    let answer = parse_json(body, job.path)?
-    let rows = rows_in(answer, table, job.path)?
+    let path = job.query.path()
+    let answer = parse_json(body, path)?
+    let rows = rows_in(answer, table, path)?
     if rows.is_empty() {
         return std.sys.Stdio.eprintln(NO_ROWS)
     }
     let units: Units = if has_units(table) {
-        units_from(fetch(mut session, PROFILE_SETTINGS, .Json)?)?
+        units_from(fetch(mut session, .Path(PROFILE_SETTINGS.clone()), .Json)?)?
     } else {
         .Metric
     }
@@ -65,9 +66,9 @@ priv fn save(job: Job, file: str, overwrite: bool) needs { Transport, std.sys.Cl
         fail taken
     }
     let session = sign_in()?
-    let body = fetch(mut session, job.path, .Zip)?
+    let body = fetch(mut session, job.query, .Zip)?
     if body.is_empty() {
-        fail Failure { message: "Garmin sent an empty file for ${job.path}" }
+        fail Failure { message: "Garmin sent an empty file for ${job.query.path()}" }
     }
     try { publish(file, body, 0o644, overwrite)? } catch {
         std.sys.IoError { kind, .. } if kind is .Exists => fail taken

@@ -4,32 +4,9 @@ priv const MILES: str = "{\"id\":1,\"measurementSystem\":\"statute_us\"}"
 
 priv const SETTINGS_REQUEST: str = "GET /userprofile-service/userprofile/settings "
 
-priv struct Ran {
-    code: u8
-    out: str
-    err: str
-    /// What Garmin was asked for, without the exchange of the key.
-    sent: Vec<str>
-}
-
 /// Runs `args` against a Garmin that answers with `bodies`, in order.
 priv fn ran(args: Vec<str>, bodies: Vec<str>) -> Ran fails { std.Malformed } {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
-        std.sys.Env.Test.set("HOME", "/home/me")
-        std.sys.Env.Test.set(KEY_NAME, KEY)
-        Script.answer(200, token(2_000_000_000))
-        for body in bodies {
-            Script.answer(200, body)
-        }
-        let code = run(args)
-        let sent = Script.sent()
-        Ran {
-            code
-            out: std.sys.Stdio.Capture.stdout_text()?
-            err: std.sys.Stdio.Capture.stderr_text()?
-            sent: if sent.is_empty() { sent } else { sent.slice(1, sent.len()) }
-        }
-    }
+    ran_against(args, [(200, body.clone()) for body in bodies], .None)?
 }
 
 /// What `command --table` prints for `body` on an account set to miles and pounds.

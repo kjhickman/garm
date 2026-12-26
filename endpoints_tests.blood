@@ -3,7 +3,7 @@ namespace garmin
 priv const TODAY: std.time.Date = std.time.Date { year: 2026, month: 3, day: 2 }
 
 priv fn path_of(args: Vec<str>) -> str fails { cli.Usage } {
-    parse(args, TODAY)?.path
+    parse(args, TODAY)?.query.path()
 }
 
 test "each kind of endpoint asks for the right path" {

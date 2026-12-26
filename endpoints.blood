@@ -152,6 +152,35 @@ pub fn endpoints() -> Vec<Endpoint> {
     ]
 }
 
+/// The days a range command reads.
+pub struct Days {
+    /// The path that asks for them, with `{from}` and `{to}` still to fill.
+    pub template: str
+    pub first: std.time.Date
+    pub count: u64
+}
+
+/// The path for only `count` of `days`, after the first `skip`.
+pub fn Days.path_of(days: Days, skip: u64, count: u64) -> str {
+    let from = std.time.add_days(days.first, skip.to_i64())
+    let to = std.time.add_days(from, count.to_i64() - 1)
+    days.template.replace("{from}", "$from").replace("{to}", "$to")
+}
+
+/// What to GET.
+pub enum Query {
+    Path(str)
+    Range(Days)
+}
+
+/// The path that asks for all of `query` at once.
+pub fn Query.path(query: Query) -> str {
+    match query {
+        .Path(path) => path.clone()
+        .Range(days) => days.path_of(0, days.count)
+    }
+}
+
 /// Where an answer goes.
 pub enum Output {
     Print
@@ -159,9 +188,9 @@ pub enum Output {
     Save { file: str, overwrite: bool }
 }
 
-/// A command line, understood: the path to GET and what to do with the answer.
+/// A command line, understood: what to GET and what to do with the answer.
 pub struct Job {
-    pub path: str
+    pub query: Query
     pub output: Output
 }
 
@@ -173,7 +202,7 @@ pub fn parse(args: Vec<str>, today: std.time.Date) -> Job fails { cli.Usage } {
     let .Some(i) = rows.find_index({ row => row.name == m.spec.command_name(cmd) }) else {
         fail cli.refuse("garmin: no command given")
     }
-    Job { path: fill(rows[i], m, cmd, today)?, output: output(rows[i], m, cmd)? }
+    Job { query: query(rows[i], m, cmd, today)?, output: output(rows[i], m, cmd)? }
 }
 
 priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
@@ -239,26 +268,27 @@ priv fn operand(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: st
     })
 }
 
-priv fn fill(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> str fails { cli.Usage } {
+priv fn query(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> Query fails { cli.Usage } {
     match row.params {
-        .Fixed => row.path.clone()
+        .Fixed => .Path(row.path.clone())
         .Day | .DayAndToday => {
             let date = day(m, cmd, "date")? ?? today
-            row.path.replace("{date}", "$date").replace("{today}", "$today")
+            .Path(row.path.replace("{date}", "$date").replace("{today}", "$today"))
         }
         .Range => {
             let (first, last) = span(m, cmd)?
             let to = last ?? today
             let from = first ?? std.time.add_days(to, -6)
             in_order(m, cmd, from, to)?
-            row.path.replace("{from}", "$from").replace("{to}", "$to")
+            let count = (std.time.days_from_civil(to) - std.time.days_from_civil(from)).to_u64() + 1
+            .Range(Days { template: row.path.clone(), first: from, count })
         }
         .Activity => {
             let id = number(m, cmd, "id")? ?? 0
             if id == 0 {
                 fail cli.invalid(m, cmd, "id", "0", "a positive number", "")
             }
-            row.path.replace("{id}", "$id")
+            .Path(row.path.replace("{id}", "$id"))
         }
         .Search => {
             let start = number(m, cmd, "start")? ?? 0
@@ -280,14 +310,14 @@ priv fn fill(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date
                     std.enc.push_percent(mut filters, value, .Component)
                 }
             }
-            row.path.replace("{start}", "$start").replace("{limit}", "$limit").replace("{filters}", filters)
+            .Path(row.path.replace("{start}", "$start").replace("{limit}", "$limit").replace("{filters}", filters))
         }
         .Path => {
             let path = text(m, cmd, "path") ?? ""
             if !is_path(path) {
                 fail cli.invalid(m, cmd, "path", path, "a path starting with one `/`, percent-encoded, without spaces, quotes or backslashes", "")
             }
-            row.path.replace("{path}", path)
+            .Path(row.path.replace("{path}", path))
         }
     }
 }

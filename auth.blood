@@ -64,12 +64,6 @@ pub fn Session.get(mut session: Session, path: str, reply: Reply) -> Response ne
     Transport.send(authorized(session, path, reply))?
 }
 
-/// The body of Garmin's answer to a GET of `path`.
-pub fn fetch(mut session: Session, path: str, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let response = session.get(path, reply)?
-    accept(move response, path, session.token)?
-}
-
 priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
     let (accept, max_seconds): (str, u64) = match reply {
         .Json => ("application/json", 30)

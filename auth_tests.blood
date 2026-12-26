@@ -180,12 +180,54 @@ test "a cache that can't be written is only a warning" {
 test "a run trades the key once, even when it can't save the token" {
     provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
         set_scene()
-        let t = token(NOW + 86_400)
-        Script.answer(200, t)
+        Script.answer(200, token(NOW + 86_400))
+        Script.answer(400, "{}")
+        Script.answer(200, "[{\"calendarDate\":\"2026-03-01\"}]")
         Script.answer(200, "[{\"calendarDate\":\"2026-03-02\"}]")
         Script.answer(200, "{\"measurementSystem\":\"metric\"}")
-        assert run(["steps", "--date", "2026-03-02", "--table"]) == 0
-        assert Script.sent() == [EXCHANGE, "GET /usersummary-service/stats/steps/daily/2026-03-02/2026-03-02 Bearer $t", "GET $PROFILE_SETTINGS Bearer $t"]
+        assert run(["steps", "--from", "2026-03-01", "--to", "2026-03-02", "--table"]) == 0
+        let sent = Script.sent()
+        assert sent.len() == 5 && sent[0] == EXCHANGE
+        assert !sent.slice(1, 5).contains(EXCHANGE)
+    }
+}
+
+test "a saved token turned down partway through a range is replaced once" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        let (old, new) = (token(NOW + 80_000), token(NOW + 86_400))
+        let steps = "GET /usersummary-service/stats/steps/daily"
+        let args: Vec<str> = ["steps", "--from", "2026-03-01", "--to", "2026-03-03"]
+        Script.answer(200, old)
+        Script.answer(200, "[0]")
+        assert run(["steps", "--date", "2026-03-01"]) == 0
+
+        Script.answer(400, "{}")
+        Script.answer(200, "[1]")
+        Script.answer(401, "")
+        Script.answer(200, new)
+        Script.answer(200, "[2]")
+        assert run(args) == 0
+        assert Script.sent().slice(2, 7) == [
+            "$steps/2026-03-01/2026-03-03 Bearer $old",
+            "$steps/2026-03-01/2026-03-02 Bearer $old",
+            "$steps/2026-03-03/2026-03-03 Bearer $old",
+            EXCHANGE,
+            "$steps/2026-03-03/2026-03-03 Bearer $new",
+        ]
+        assert std.sys.Stdio.Capture.stdout_text()? == "[0]\n[1,2]\n"
+
+        let newest = token(NOW + 86_401)
+        Script.answer(401, "")
+        Script.answer(200, newest)
+        Script.answer(400, "{}")
+        Script.answer(200, "[1]")
+        Script.answer(401, "bad token $newest")
+        assert run(args) == 1
+        assert Script.sent().len() == 12
+        assert std.sys.Stdio.Capture.stdout_text()? == "[0]\n[1,2]\n"
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.contains("[secret]") && !said.contains(newest)
     }
 }
 
