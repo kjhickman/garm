@@ -1,0 +1,144 @@
+/// The API key, and the day-long tokens Garmin trades it for.
+namespace garmin
+
+pub const KEY_NAME: str = "GARMIN_API_KEY"
+pub const KEY_PAGE: str = "https://connect.garmin.com/app/settings/personalApiToken"
+
+priv const TOKEN_PATH: str = "/personalapitoken-service/personal-api/personal-api-key/token"
+
+/// A token this close to expiring isn't worth starting a request with.
+priv const SPARE_SECONDS: u64 = 300
+
+/// A token as it's kept between runs, with the key it belongs to.
+@derive(std.Json)
+priv struct SavedToken {
+    token: str
+    expires_at: u64
+    key_sha256: str
+}
+
+/// The key from the environment, or else from `.env` in the current directory.
+pub fn find_key() -> std.Redacted<str> needs { std.sys.Env, std.sys.Fs } fails { Failure } {
+    if std.sys.Env.var_non_empty(KEY_NAME) is .Some(key) {
+        return std.Redacted.new(key.clone())
+    }
+    let settings = try { config.load_dotenv_file(".env", true)? } catch {
+        e => fail Failure { message: "can't use .env: $e" }
+    }
+    let key = settings.get_str(KEY_NAME) ?? ""
+    if key.is_empty() {
+        fail Failure { message: "no API key: $KEY_NAME isn't set in the environment or in ./.env. Create a key at $KEY_PAGE" }
+    }
+    std.Redacted.new(key.to_owned())
+}
+
+/// Garmin's answer to `job`, using the saved token when there's a good one. A saved token that
+/// Garmin turns down is replaced once.
+pub fn fetch(job: Job, key: std.Redacted<str>) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let key_sha256 = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key.expose())))
+    if saved_token(key_sha256) is .Some(token) {
+        let response = Transport.send(authorized(job, token))?
+        if response.status != 401 {
+            return accept(move response, job.path, token)?
+        }
+    }
+    let token = new_token(key, key_sha256)?
+    accept(Transport.send(authorized(job, token))?, job.path, token)?
+}
+
+priv fn authorized(job: Job, token: str) -> Request {
+    let (accept, max_seconds): (str, u64) = match job.output {
+        .Print => ("application/json", 30)
+        .Save { .. } => ("application/zip, application/x-zip-compressed, application/octet-stream", 120)
+    }
+    Request { method: .Get, path: job.path.clone(), authorization: std.Redacted.new("Bearer $token"), accept, max_seconds }
+}
+
+/// Trades `key` for a token and saves it for the next run.
+priv fn new_token(key: std.Redacted<str>, key_sha256: str) -> str needs { Transport, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let response = Transport.send(Request {
+        method: .Post
+        path: TOKEN_PATH.clone()
+        authorization: std.Redacted.new("ApiKey ${key.expose()}")
+        accept: "*/*"
+        max_seconds: 30
+    })?
+    let token = std.text.from_utf8_lossy(accept(move response, TOKEN_PATH, key.expose())?).trim()
+    let .Some(expires_at) = expiry(token) else {
+        fail Failure { message: "Garmin's answer to the API key wasn't a token" }
+    }
+    save_token(SavedToken { token: token.clone(), expires_at, key_sha256: key_sha256.clone() })
+    token
+}
+
+/// The body of a 2xx `response`. Any other status fails, with `secret` cut from what Garmin said.
+priv fn accept(move response: Response, path: str, secret: str) -> std.bytes.Bytes fails { Failure } {
+    let status = response.status
+    if status >= 200 && status < 300 {
+        return response.body
+    }
+    let message = match status {
+        401 => "Garmin refused the API key (401 for $path). It may have expired or been revoked. Check it at $KEY_PAGE"
+        429 => "rate limited by Garmin (429 for $path). Wait a while and try again"
+        _ => "Garmin answered $status for $path"
+    }
+    let said = std.text.from_utf8_lossy(response.body).trim().replace(secret, "[secret]")
+    if !said.is_empty() {
+        message.push("\n$said")
+    }
+    fail Failure { message }
+}
+
+/// When `token` expires, in seconds since 1970. `.None` if it isn't a JWT that says so.
+priv fn expiry(token: str) -> Option<u64> {
+    let parts = token.split(".")
+    if parts.len() != 3 || !std.bytes.of_str(token).all({ b => b > ' ' && b < 127 }) {
+        return .None
+    }
+    try {
+        let claims = std.enc.base64_decode_vec_with(std.bytes.of_str(parts[1]), .UrlNoPad, .Lenient)?
+        .Some(std.json.Cursor.new(claims).field("exp")?.as_u64()?)
+    } catch {
+        std.Malformed { .. } | std.json.Bad { .. } => .None
+    }
+}
+
+priv fn cache_path() -> Option<str> needs { std.sys.Env } {
+    .Some(std.path.join(std.sys.cache_dir()?, "garmin/token.json"))
+}
+
+/// The token from an earlier run, if it belongs to this key and has time left. A cache that
+/// can't be read or understood is the same as none.
+priv fn saved_token(key_sha256: str) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let path = cache_path()?
+    let saved = try { std.json.decode<SavedToken>(std.sys.Fs.read_text(path)?)? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => return .None
+    }
+    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    if saved.key_sha256 != key_sha256 || saved.expires_at <= now + SPARE_SECONDS || expiry(saved.token) is .None {
+        return .None
+    }
+    .Some(saved.token)
+}
+
+/// Saves `saved` where only this user can read it. Going without a cache costs one request per
+/// run, so failing here only warns.
+priv fn save_token(saved: SavedToken) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(path) = cache_path() else {
+        return std.sys.Stdio.eprintln("garmin: warning: no HOME or XDG_CACHE_HOME, so the token wasn't saved")
+    }
+    try {
+        make_private_dir(std.path.parent(path) ?? ".")?
+        publish(path, std.bytes.of_str(std.json.encode(saved)), 0o600, true)?
+    } catch {
+        std.sys.IoError { kind, path: at } => std.sys.Stdio.eprintln("garmin: warning: the token wasn't saved: $at: ${kind.message()}")
+    }
+}
+
+priv fn make_private_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dir)? {
+        return
+    }
+    std.sys.Fs.make_dir_all(std.path.parent(dir) ?? ".")?
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+}

@@ -1,0 +1,53 @@
+/// A Garmin that answers from a script and remembers what it was sent.
+namespace garmin
+
+pub const KEY: str = "key-that-must-stay-secret"
+
+pub const EXCHANGE: str = "POST /personalapitoken-service/personal-api/personal-api-key/token ApiKey $KEY"
+
+pub shareable service Script {
+    /// Queues an answer.
+    fn answer(status: u64, body: str);
+    /// Every request so far, as `METHOD path authorization`.
+    fn sent() -> Vec<str>;
+}
+
+priv struct Exchanges {
+    answers: Vec<Response>
+    sent: Vec<str>
+}
+
+pub layer Transport.Scripted: Transport, Script {
+    let state: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { answers: [], sent: [] })
+
+    fn send(request: Request) -> Response fails { Failure } {
+        let method = match request.method {
+            .Get => "GET"
+            .Post => "POST"
+        }
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.sent.push("$method ${request.path} ${request.authorization.expose()}")
+            // The real endpoint answers 406 unless this type is on offer.
+            if request.path.starts_with("/download-service/") && !request.accept.contains("application/x-zip-compressed") {
+                return Response { status: 406, body: std.bytes.Bytes.new() }
+            }
+            s.answers.remove(0) catch { NotFound { .. } => fail Failure { message: "the script has no answer left" } }
+        }
+    }
+
+    fn answer(status: u64, body: str) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.answers.push(Response { status, body: std.bytes.Bytes.from_vec(std.bytes.of_str(body)) })
+        }
+    }
+
+    fn sent() -> Vec<str> {
+        std.sync.Shared.with_mutex(state) { mut s => s.sent.clone() }
+    }
+}
+
+/// A token that says it expires at `expires_at`, seconds since 1970.
+pub fn token(expires_at: u64) -> str {
+    let claims = std.enc.base64_str(std.bytes.of_str("{\"exp\":$expires_at}"), .UrlNoPad)
+    "head.$claims.signature"
+}

@@ -1,13 +1,53 @@
+/// `garmin`: your own Garmin data, from a terminal.
 namespace garmin
 
-pub fn greet() -> str {
-    "hello from garmin\n"
+pub fn main() -> u8 needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    run(std.os.args())
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+/// Does what `args` ask and answers the exit status: 0, 1 when it couldn't be done, or 2 when
+/// `args` don't make sense.
+pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let job = parse(args, std.time.local(std.sys.Clock.wall())?.date)?
+        match job.output {
+            .Print => print(job)?
+            .Save { file, overwrite } => save(job, file, overwrite)?
+        }
+        0
+    } catch {
+        Failure { message } => {
+            std.sys.Stdio.eprintln("garmin: $message")
+            1
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("garmin: $path: ${kind.message()}")
+            1
+        }
+        usage => cli.report(usage)
+    }
 }
 
-test "greets" {
-    assert greet() == "hello from garmin\n"
+priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+    let body = fetch(job, find_key()?)?
+    if !body.is_empty() {
+        body.push_byte('\n')
+        std.sys.Stdio.write_out(body)?
+    }
+}
+
+priv fn save(job: Job, file: str, overwrite: bool) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+    let taken = Failure { message: "$file already exists. Pass --force to replace it, or -o to save elsewhere" }
+    if !overwrite && std.sys.Fs.exists(file)? {
+        fail taken
+    }
+    let body = fetch(job, find_key()?)?
+    if body.is_empty() {
+        fail Failure { message: "Garmin sent an empty file for ${job.path}" }
+    }
+    try { publish(file, body, 0o644, overwrite)? } catch {
+        std.sys.IoError { kind, .. } if kind is .Exists => fail taken
+        _ => ?
+    }
+    std.sys.Stdio.eprintln("garmin: saved $file (${body.len()} bytes)")
 }

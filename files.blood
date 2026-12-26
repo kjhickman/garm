@@ -1,0 +1,15 @@
+/// Files that appear complete or not at all.
+namespace garmin
+
+/// Writes `bytes` to a new file beside `path`, created with `mode`, and then gives it that name.
+/// Fails `Exists`, leaving the file there alone, unless `overwrite`.
+pub fn publish(path: str, bytes: [u8], mode: u32, overwrite: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let staged = std.sys.AtomicFile.create(path, mode)?
+    let written = try staged.write_all(bytes)
+    if written is .Ok(_) && overwrite {
+        return staged.commit()?
+    }
+    let linked = try { written?; std.sys.Fs.link_os(staged.temp_path(), std.path.OsPath.from_str(path))? }
+    staged.abort()
+    linked?
+}

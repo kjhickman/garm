@@ -1,0 +1,196 @@
+namespace garmin
+
+/// 2026-03-02T12:00:00Z.
+priv const NOW: u64 = 1_772_452_800
+
+priv const ZONES: str = "/biometric-service/heartRateZones/v2"
+
+priv fn set_scene() needs { std.sys.Clock.TestControl, std.sys.Env.TestControl } {
+    std.sys.Clock.Test.advance(std.time.seconds(NOW.to_i64()))
+    std.sys.Env.Test.set("HOME", "/home/me")
+    std.sys.Env.Test.set(KEY_NAME, KEY)
+}
+
+test "the key is traded for a token, which is reused by later runs" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        let t = token(NOW + 86_400)
+        Script.answer(200, t)
+        Script.answer(200, "[1]")
+        Script.answer(200, "[2]")
+        assert run(["heart-rate-zones"]) == 0
+        assert run(["heart-rate-zones"]) == 0
+        assert Script.sent() == [EXCHANGE, "GET $ZONES Bearer $t", "GET $ZONES Bearer $t"]
+        assert std.sys.Stdio.Capture.stdout_text()? == "[1]\n[2]\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "a saved token is reused until five minutes before it expires" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        let (old, new) = (token(NOW + 1000), token(NOW + 86_400))
+        Script.answer(200, old)
+        Script.answer(200, "1")
+        assert run(["heart-rate-zones"]) == 0
+
+        std.sys.Clock.Test.advance(std.time.seconds(699))
+        Script.answer(200, "2")
+        assert run(["heart-rate-zones"]) == 0
+        assert Script.sent().len() == 3
+
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        Script.answer(200, new)
+        Script.answer(200, "3")
+        assert run(["heart-rate-zones"]) == 0
+        assert Script.sent().slice(3, 5) == [EXCHANGE, "GET $ZONES Bearer $new"]
+    }
+}
+
+test "a token saved for another key isn't used" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        Script.answer(200, token(NOW + 86_400))
+        Script.answer(200, "1")
+        assert run(["heart-rate-zones"]) == 0
+
+        std.sys.Env.Test.set(KEY_NAME, "another-key")
+        Script.answer(200, token(NOW + 90_000))
+        Script.answer(200, "2")
+        assert run(["heart-rate-zones"]) == 0
+        assert Script.sent()[2].ends_with(" ApiKey another-key")
+    }
+}
+
+test "a damaged cache is ignored and replaced" {
+    let far = NOW + 86_400
+    let fingerprint = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(KEY)))
+    for damaged in ["", "not json", "{}", "{\"token\":\"a\\nb\",\"expires_at\":$far,\"key_sha256\":\"$fingerprint\"}"] {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+            set_scene()
+            std.sys.Fs.make_dir_all("/home/me/.cache/garmin")?
+            std.sys.write_text("/home/me/.cache/garmin/token.json", damaged)?
+            Script.answer(200, token(far))
+            Script.answer(200, "1")
+            Script.answer(200, "2")
+            assert run(["heart-rate-zones"]) == 0
+            assert run(["heart-rate-zones"]) == 0
+            assert Script.sent().len() == 3
+        }
+    }
+}
+
+test "a saved token Garmin turns down is replaced once" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        let (old, new) = (token(NOW + 80_000), token(NOW + 86_400))
+        Script.answer(200, old)
+        Script.answer(200, "1")
+        assert run(["heart-rate-zones"]) == 0
+
+        Script.answer(401, "")
+        Script.answer(200, new)
+        Script.answer(200, "2")
+        assert run(["heart-rate-zones"]) == 0
+        assert Script.sent().slice(2, 5) == ["GET $ZONES Bearer $old", EXCHANGE, "GET $ZONES Bearer $new"]
+        assert std.sys.Stdio.Capture.stdout_text()? == "1\n2\n"
+
+        Script.answer(401, "")
+        Script.answer(200, token(NOW + 86_401))
+        Script.answer(401, "")
+        assert run(["heart-rate-zones"]) == 1
+        assert Script.sent().len() == 8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains(KEY_PAGE)
+    }
+}
+
+test "a new token Garmin turns down isn't retried" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        Script.answer(200, token(NOW + 86_400))
+        Script.answer(401, "")
+        assert run(["heart-rate-zones"]) == 1
+        assert Script.sent().len() == 2
+        assert std.sys.Stdio.Capture.stderr_text()?.contains(KEY_PAGE)
+    }
+}
+
+test "a key Garmin turns down points to where keys are made" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        Script.answer(401, "")
+        assert run(["heart-rate-zones"]) == 1
+        assert Script.sent() == [EXCHANGE]
+        assert std.sys.Stdio.Capture.stderr_text()?.contains(KEY_PAGE)
+    }
+}
+
+test "the key comes from the environment first and .env second" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        std.sys.write_text(".env", "# mine\nOTHER=1\nGARMIN_API_KEY=\"from-dotenv\"\n")?
+        Script.answer(500, "")
+        assert run(["heart-rate-zones"]) == 1
+        std.sys.Env.Test.unset(KEY_NAME)
+        Script.answer(500, "")
+        assert run(["heart-rate-zones"]) == 1
+        let sent = Script.sent()
+        assert sent[0].ends_with(" ApiKey $KEY") && sent[1].ends_with(" ApiKey from-dotenv")
+    }
+}
+
+test "without a key nothing is sent, and the message says where to get one" {
+    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        std.sys.Env.Test.unset(KEY_NAME)
+        assert run(["heart-rate-zones"]) == 1
+        assert Script.sent().is_empty()
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.contains(KEY_NAME) && said.contains(".env") && said.contains(KEY_PAGE)
+    }
+}
+
+test "no message repeats the key or the token, even when Garmin does" {
+    let statuses: Vec<(u64, u64)> = [(400, 200), (401, 200), (200, 401), (200, 429), (200, 500)]
+    for (exchange_status, data_status) in statuses {
+        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+            set_scene()
+            let t = token(NOW + 86_400)
+            Script.answer(exchange_status, if exchange_status == 200 { t.clone() } else { "bad key $KEY" })
+            Script.answer(data_status, "bad token $t")
+            assert run(["heart-rate-zones"]) == 1
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains("[secret]") && !said.contains(KEY) && !said.contains(t)
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+        }
+    }
+}
+
+test "a cache that can't be written is only a warning" {
+    provide { Transport.Scripted, std.sys.Fs.Empty, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        set_scene()
+        Script.answer(200, token(NOW + 86_400))
+        Script.answer(200, "1")
+        assert run(["heart-rate-zones"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "1\n"
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("warning")
+    }
+}
+
+test "only the user can read the saved token" {
+    provide { std.sys.Fs = std.sys.SystemFs, std.sys.Env = std.sys.SystemEnv } {
+        let home = std.r#test.TempDir.with_prefix("garmin")?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let root = home.path()
+        provide { Transport.Scripted, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+            set_scene()
+            std.sys.Env.Test.set("XDG_CACHE_HOME", "$root/cache")
+            Script.answer(200, token(NOW + 86_400))
+            Script.answer(200, "1")
+            assert run(["heart-rate-zones"]) == 0
+        }
+        assert std.sys.Fs.stat("$root/cache/garmin")?.mode & 0o777 == 0o700
+        assert std.sys.Fs.stat("$root/cache/garmin/token.json")?.mode & 0o777 == 0o600
+        assert std.sys.Fs.list("$root/cache/garmin")?.len() == 1
+    }
+}

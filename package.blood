@@ -3,4 +3,6 @@ Package {
     version: "0.1.0"
     entry: "garmin.main"
     toolchain: "0.0.23"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }]
 }
