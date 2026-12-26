@@ -1,0 +1,233 @@
+/// Garmin's endpoints as one table, and the command line that table describes.
+namespace garmin
+
+/// What an endpoint asks for. Each kind owns its arguments and the `{placeholders}` it fills.
+@derive(Copy)
+pub enum Params {
+    Fixed
+    /// `{date}`.
+    Day
+    /// `{date}`, and `{today}` for endpoints that also want the current date.
+    DayAndToday
+    /// `{from}` and `{to}`, both included.
+    Range
+    /// `{id}`, an activity's number.
+    Activity
+    /// `{start}`, `{limit}` and `{filters}`.
+    Search
+    /// `{path}`, typed by the user.
+    Path
+}
+
+@derive(Copy)
+pub enum Reply {
+    Json
+    Zip
+}
+
+pub struct Endpoint {
+    pub name: str
+    pub help: str
+    pub params: Params
+    pub path: str
+    pub reply: Reply = .Json
+}
+
+/// Every command. A new endpoint is a new row.
+pub fn endpoints() -> Vec<Endpoint> {
+    [
+        Endpoint { name: "profile-settings", help: "Your profile settings", params: .Fixed, path: "/userprofile-service/userprofile/settings" },
+        Endpoint { name: "heart-rate-zones", help: "Your heart rate zones", params: .Fixed, path: "/biometric-service/heartRateZones/v2" },
+        Endpoint { name: "activity-types", help: "The types and sub-types `activities` can filter on", params: .Fixed, path: "/activity-service/activity/activityTypes/simple" },
+
+        Endpoint { name: "daily-summary", help: "Steps, calories, heart rate and stress totals for a day", params: .Day, path: "/usersummary-service/usersummary/daily?calendarDate={date}" },
+        Endpoint { name: "sleep", help: "Sleep for a day", params: .Day, path: "/sleep-service/sleep/dailySleep?date={date}" },
+        Endpoint { name: "heart-rate", help: "Heart rate for a day", params: .Day, path: "/wellness-service/wellness/dailyHeartRate?date={date}" },
+        Endpoint { name: "hrv", help: "Heart rate variability summary and readings for a day", params: .Day, path: "/hrv-service/hrv/{date}" },
+        Endpoint { name: "spo2", help: "Blood oxygen and acclimation for a day", params: .Day, path: "/wellness-service/wellness/daily/spo2acclimation/{date}" },
+        Endpoint { name: "fitness-age", help: "Fitness age for a day", params: .Day, path: "/fitnessage-service/fitnessage/v2/{date}" },
+        Endpoint { name: "food-logs", help: "Nutrition food logs for a day", params: .Day, path: "/nutrition-service/food/logs/{date}" },
+        Endpoint { name: "menstrual-cycle-summary", help: "Menstrual cycle summary for a day", params: .Day, path: "/periodichealth-service/menstrualcycle/summary/{date}" },
+        Endpoint { name: "menstrual-cycle-day-view", help: "Menstrual cycle day view", params: .DayAndToday, path: "/periodichealth-service/menstrualcycle/dayview/{date}?todayDate={today}" },
+
+        Endpoint { name: "daily-summaries", help: "Daily summaries", params: .Range, path: "/usersummary-service/v2/dailysummaries?startDate={from}&endDate={to}" },
+        Endpoint { name: "steps", help: "Daily steps", params: .Range, path: "/usersummary-service/stats/steps/daily/{from}/{to}" },
+        Endpoint { name: "stress", help: "Daily stress", params: .Range, path: "/usersummary-service/stats/stress/daily/{from}/{to}" },
+        Endpoint { name: "hydration", help: "Daily hydration", params: .Range, path: "/usersummary-service/stats/hydration/daily/{from}/{to}" },
+        Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/wellness/bodyBattery/reports/daily?startDate={from}&endDate={to}" },
+        Endpoint { name: "sleep-summaries", help: "Daily sleep summaries", params: .Range, path: "/sleep-service/sleep/dailySleepSummariesByDate?startDate={from}&endDate={to}" },
+        Endpoint { name: "hrv-summaries", help: "Daily heart rate variability summaries", params: .Range, path: "/hrv-service/hrv/daily/{from}/{to}" },
+        Endpoint { name: "vo2-max", help: "Daily VO2 max", params: .Range, path: "/metrics-service/metrics/maxmet/daily/{from}/{to}" },
+        Endpoint { name: "weight-measurements", help: "Weight measurements", params: .Range, path: "/weight-service/weight/range/{from}/{to}?includeAll=true" },
+        Endpoint { name: "effective-weight-goals", help: "Weight goals in effect", params: .Range, path: "/goal-service/goal/user/effective/weightgoal/{from}/{to}" },
+        Endpoint { name: "wellness-activity-summaries", help: "Wellness activity summaries", params: .Range, path: "/wellnessactivity-service/activity/summary/range/{from}/{to}" },
+
+        Endpoint { name: "activities", help: "Search your activities, newest first", params: .Search, path: "/activitylist-service/activities/search/activities?start={start}&limit={limit}{filters}" },
+        Endpoint { name: "activity", help: "One activity's details", params: .Activity, path: "/activity-service/activity/{id}" },
+        Endpoint { name: "activity-workouts", help: "Workouts linked to an activity", params: .Activity, path: "/activity-service/activity/{id}/workouts" },
+        Endpoint { name: "activity-download", help: "Save an activity's original file as a ZIP", params: .Activity, path: "/download-service/files/activity/{id}", reply: .Zip },
+
+        Endpoint { name: "get", help: "Any other GET endpoint", params: .Path, path: "{path}" },
+    ]
+}
+
+/// Where an answer goes.
+pub enum Output {
+    Print
+    Save { file: str, overwrite: bool }
+}
+
+/// A command line, understood: the path to GET and what to do with the answer.
+pub struct Job {
+    pub path: str
+    pub output: Output
+}
+
+/// Reads `args`, filling in dates left out from `today`.
+pub fn parse(args: Vec<str>, today: std.time.Date) -> Job fails { cli.Usage } {
+    let rows = endpoints()
+    let m = cli.matches(spec(rows), args)?
+    let cmd = cli.chosen(m, cli.ROOT_CMD)
+    let .Some(i) = rows.find_index({ row => row.name == m.spec.command_name(cmd) }) else {
+        fail cli.refuse("garmin: no command given")
+    }
+    Job { path: fill(rows[i], m, cmd, today)?, output: output(rows[i].reply, m, cmd)? }
+}
+
+priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
+    let s = cli.root("garmin", "Reads your own data from Garmin's Personal API and prints the JSON.")
+    for row in rows {
+        let cmd = cli.sub(mut s, cli.ROOT_CMD, row.name.clone(), row.help.clone())
+        match row.params {
+            .Fixed => {}
+            .Day | .DayAndToday => option(mut s, cmd, "date", "YYYY-MM-DD", "The day to read (default: today)")
+            .Range => {
+                option(mut s, cmd, "from", "YYYY-MM-DD", "First day (default: 6 days before the last)")
+                option(mut s, cmd, "to", "YYYY-MM-DD", "Last day (default: today)")
+            }
+            .Activity => operand(mut s, cmd, "id", "ID", "The activity's number, from `activities`")
+            .Search => {
+                option(mut s, cmd, "limit", "N", "How many to return (default: 20)")
+                option(mut s, cmd, "start", "N", "How many to skip (default: 0)")
+                option(mut s, cmd, "from", "YYYY-MM-DD", "First day")
+                option(mut s, cmd, "to", "YYYY-MM-DD", "Last day")
+                option(mut s, cmd, "type", "TYPE", "Activity type, from `activity-types`")
+                option(mut s, cmd, "sub-type", "TYPE", "Activity sub-type, from `activity-types`")
+            }
+            .Path => operand(mut s, cmd, "path", "PATH", "Path and query, starting with one `/`")
+        }
+        if row.reply is .Zip {
+            let _ = cli.arg(mut s, cmd, "output", .Maybe, cli.Attrs {
+                role: .Option { short: "o", long: "output", value_name: "FILE" }
+                help: "Where to save it (default: activity-ID.zip)"
+            })
+            let _ = cli.arg(mut s, cmd, "force", .Flag, cli.Attrs {
+                role: .Flag { long: "force" }
+                help: "Replace the file if it exists"
+            })
+        }
+    }
+    s
+}
+
+priv fn option(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: str) {
+    let _ = cli.arg(mut s, cmd, name.clone(), .Maybe, cli.Attrs {
+        role: .Option { long: name.clone(), value_name: value.clone() }
+        help: help.clone()
+    })
+}
+
+priv fn operand(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: str) {
+    let _ = cli.arg(mut s, cmd, name.clone(), .One, cli.Attrs {
+        role: .Positional { value_name: value.clone() }
+        help: help.clone()
+    })
+}
+
+priv fn fill(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> str fails { cli.Usage } {
+    match row.params {
+        .Fixed => row.path.clone()
+        .Day | .DayAndToday => {
+            let date = day(m, cmd, "date")? ?? today
+            row.path.replace("{date}", "$date").replace("{today}", "$today")
+        }
+        .Range => {
+            let to = day(m, cmd, "to")? ?? today
+            let from = day(m, cmd, "from")? ?? std.time.add_days(to, -6)
+            in_order(m, cmd, from, to)?
+            row.path.replace("{from}", "$from").replace("{to}", "$to")
+        }
+        .Activity => {
+            let id = number(m, cmd, "id")? ?? 0
+            if id == 0 {
+                fail cli.invalid(m, cmd, "id", "0", "a positive number", "")
+            }
+            row.path.replace("{id}", "$id")
+        }
+        .Search => {
+            let start = number(m, cmd, "start")? ?? 0
+            let limit = number(m, cmd, "limit")? ?? 20
+            let from = day(m, cmd, "from")?
+            let to = day(m, cmd, "to")?
+            if from is .Some(first) && to is .Some(last) {
+                in_order(m, cmd, first, last)?
+            }
+            let filters = ""
+            for (field, key) in [("from", "startDate"), ("to", "endDate"), ("type", "activityType"), ("sub-type", "activitySubType")] {
+                if text(m, cmd, field) is .Some(value) {
+                    filters.push("&$key=")
+                    std.enc.push_percent(mut filters, value, .Component)
+                }
+            }
+            row.path.replace("{start}", "$start").replace("{limit}", "$limit").replace("{filters}", filters)
+        }
+        .Path => {
+            let path = text(m, cmd, "path") ?? ""
+            if !is_path(path) {
+                fail cli.invalid(m, cmd, "path", path, "a path starting with one `/`, percent-encoded, without spaces, quotes or backslashes", "")
+            }
+            row.path.replace("{path}", path)
+        }
+    }
+}
+
+/// Whether `path` can follow the host as it is: `//host` can't, nor can anything that isn't
+/// visible ASCII or that would need quoting.
+priv fn is_path(path: str) -> bool {
+    path.starts_with("/") && !path.starts_with("//")
+        && std.bytes.of_str(path).all({ b => b > ' ' && b < 127 && b != '"' && b != '\\' })
+}
+
+priv fn output(reply: Reply, m: cli.Matches, cmd: cli.CmdId) -> Output fails { cli.Usage } {
+    match reply {
+        .Json => .Print
+        .Zip => .Save {
+            file: text(m, cmd, "output") ?? "activity-${number(m, cmd, "id")? ?? 0}.zip"
+            overwrite: cli.count_hits(m, cmd, "force") > 0
+        }
+    }
+}
+
+priv fn text(m: cli.Matches, cmd: cli.CmdId, field: str) -> Option<str> {
+    cli.texts(m, cmd, field).get_cloned(0)
+}
+
+priv fn day(m: cli.Matches, cmd: cli.CmdId, field: str) -> Option<std.time.Date> fails { cli.Usage } {
+    let .Some(given) = text(m, cmd, field) else { return .None }
+    try { .Some(std.time.parse_date(given)?) } catch {
+        std.Malformed { .. } => fail cli.invalid(m, cmd, field, given, "a date as YYYY-MM-DD", "")
+    }
+}
+
+priv fn number(m: cli.Matches, cmd: cli.CmdId, field: str) -> Option<u64> fails { cli.Usage } {
+    let .Some(given) = text(m, cmd, field) else { return .None }
+    try { .Some(std.num.parse_u64(given)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail cli.invalid(m, cmd, field, given, "a whole number", "")
+    }
+}
+
+priv fn in_order(m: cli.Matches, cmd: cli.CmdId, from: std.time.Date, to: std.time.Date) fails { cli.Usage } {
+    if std.time.days_from_civil(from) > std.time.days_from_civil(to) {
+        fail cli.invalid(m, cmd, "from", "$from", "a day no later than $to", "")
+    }
+}

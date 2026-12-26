@@ -1,0 +1,77 @@
+namespace garmin
+
+priv const TODAY: std.time.Date = std.time.Date { year: 2026, month: 3, day: 2 }
+
+priv fn path_of(args: Vec<str>) -> str fails { cli.Usage } {
+    parse(args, TODAY)?.path
+}
+
+test "each kind of endpoint asks for the right path" {
+    assert path_of(["profile-settings"])? == "/userprofile-service/userprofile/settings"
+    assert path_of(["sleep", "--date", "2026-01-31"])? == "/sleep-service/sleep/dailySleep?date=2026-01-31"
+    assert path_of(["menstrual-cycle-day-view", "--date", "2026-01-31"])? == "/periodichealth-service/menstrualcycle/dayview/2026-01-31?todayDate=2026-03-02"
+    assert path_of(["steps", "--from", "2026-01-30", "--to", "2026-02-01"])? == "/usersummary-service/stats/steps/daily/2026-01-30/2026-02-01"
+    assert path_of(["activity-workouts", "42"])? == "/activity-service/activity/42/workouts"
+    assert path_of(["get", "/x-service/y?a=1&b=[2]"])? == "/x-service/y?a=1&b=[2]"
+}
+
+test "dates left out come from today" {
+    assert path_of(["hrv"])? == "/hrv-service/hrv/2026-03-02"
+    assert path_of(["hrv-summaries"])? == "/hrv-service/hrv/daily/2026-02-24/2026-03-02"
+    assert path_of(["hrv-summaries", "--to", "2026-01-03"])? == "/hrv-service/hrv/daily/2025-12-28/2026-01-03"
+    assert path_of(["hrv-summaries", "--from", "2026-03-01"])? == "/hrv-service/hrv/daily/2026-03-01/2026-03-02"
+}
+
+test "activity search sends only the filters given, percent-encoded" {
+    let search = "/activitylist-service/activities/search/activities"
+    assert path_of(["activities"])? == "$search?start=0&limit=20"
+    let all: Vec<str> = ["activities", "--start", "5", "--limit", "3", "--from", "2026-01-01", "--to", "2026-01-31", "--type", "a&b=c d", "--sub-type", "trail_running"]
+    assert path_of(all)? == "$search?start=5&limit=3&startDate=2026-01-01&endDate=2026-01-31&activityType=a%26b%3Dc%20d&activitySubType=trail_running"
+}
+
+test "a download is named after the activity unless told otherwise" {
+    assert parse(["activity-download", "42"], TODAY)?.output is .Save { file: "activity-42.zip", overwrite: false }
+    assert parse(["activity-download", "42", "-o", "ride.zip", "--force"], TODAY)?.output is .Save { file: "ride.zip", overwrite: true }
+}
+
+test "every row's placeholders are filled by its kind" {
+    for row in endpoints() {
+        let args: Vec<str> = [row.name.clone()]
+        match row.params {
+            .Activity => args.push("42")
+            .Path => args.push("/x")
+            .Fixed | .Day | .DayAndToday | .Range | .Search => {}
+        }
+        let path = path_of(args)?
+        assert path.starts_with("/") && !path.contains("{") && !path.contains("}")
+    }
+}
+
+test "bad command lines are usage errors" {
+    let refused: Vec<Vec<str>> = [
+        [],
+        ["no-such-command"],
+        ["sleep", "--date", "2026-02-30"],
+        ["sleep", "--date", "2026-2-3"],
+        ["sleep", "--date", "yesterday"],
+        ["steps", "--from", "2026-03-02", "--to", "2026-03-01"],
+        ["activities", "--from", "2026-03-02", "--to", "2026-03-01"],
+        ["activities", "--limit", "many"],
+        ["activity"],
+        ["activity", "0"],
+        ["activity", "42/../../x"],
+        ["get", "//evil.example/x"],
+        ["get", "https://evil.example/x"],
+        ["get", "@evil.example/x"],
+        ["get", "/x\"\nurl = \"https://evil.example"],
+        ["get", "/x\nheader"],
+        ["get", "/x\""],
+        ["get", "/x\\"],
+        ["get", "/x y"],
+        ["get", "/é"],
+    ]
+    for args in refused {
+        let code = try { path_of(args)?; 0 } catch { cli.Usage { code, .. } => code }
+        assert code == 2
+    }
+}
