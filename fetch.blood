@@ -22,8 +22,9 @@ pub fn fetch_all(mut session: Session, paths: [str], reply: Reply) -> Vec<std.by
     bodies
 }
 
-/// How many pieces of a long range are asked for together. For a year of steps, 8 together took
-/// 440 ms where one at a time took 2860 ms, and 16 together were no faster.
+/// How many pieces of a long range are asked for together. A year of steps, which is 20 requests,
+/// took 660 ms this way. It took 2200 ms when each request waited for the one before and opened
+/// its own connection.
 priv const PIECES_TOGETHER: u64 = 8
 
 /// Garmin refuses a range it finds too long with a 400 that gives neither the reason nor the

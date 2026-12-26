@@ -134,8 +134,8 @@ pub layer Transport.Http: Transport needs { http.Client } {
 
 priv const CONNECT_SECONDS: u64 = 10
 
-/// `request` as Blood's client sends it, with the two limits curl had: `CONNECT_SECONDS` to
-/// connect, and `max_seconds` for all of it.
+/// `request` as Blood's client sends it, with two limits on time: `CONNECT_SECONDS` to connect,
+/// and `max_seconds` for all of it.
 priv fn prepared(request: Request) -> http.ClientRequest fails { Failure } {
     let refusal = Failure { message: "refusing to send a control character to Garmin" }
     if std.bytes.of_str(request.path).any({ b => b < ' ' || b == 127 }) {
@@ -186,9 +186,9 @@ priv fn plain_reason(request: Request, error: http.ClientError) -> Option<str> {
 
 priv const ROOTS_FILE: str = "/etc/ssl/cert.pem"
 
-/// The certificates the system's `curl` trusts, from the file it reads. Asking the macOS Keychain,
-/// as Blood does by default, takes 185 ms of every run, and this file takes 1.5 ms. Without the
-/// file it's Blood's default after all.
+/// The certificate authorities in the file that the system's `curl` reads. Asking the macOS
+/// Keychain, as Blood does by default, made a run that connects take 290 ms, and this file made it
+/// take 90 ms. Without the file it's Blood's default after all.
 pub layer RootsFile: std.sys.TlsRoots needs { std.sys.Fs, std.sys.TlsRoots } {
     fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
         let bundle = std.sys.Fs.read(ROOTS_FILE) ?? []
