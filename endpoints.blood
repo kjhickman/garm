@@ -33,39 +33,43 @@ pub struct Endpoint {
     pub reply: Reply = .Json
 }
 
-/// Every command. A new endpoint is a new row.
+/// Every command, by topic, in the order the help lists them. A new endpoint is a new row.
 pub fn endpoints() -> Vec<Endpoint> {
     [
-        Endpoint { name: "profile-settings", help: "Your profile settings", params: .Fixed, path: "/userprofile-service/userprofile/settings" },
-        Endpoint { name: "heart-rate-zones", help: "Your heart rate zones", params: .Fixed, path: "/biometric-service/heartRateZones/v2" },
-        Endpoint { name: "activity-types", help: "The types and sub-types `activities` can filter on", params: .Fixed, path: "/activity-service/activity/activityTypes/simple" },
-
-        Endpoint { name: "daily-summary", help: "Steps, calories, heart rate and stress totals for a day", params: .Day, path: "/usersummary-service/usersummary/daily?calendarDate={date}" },
-        Endpoint { name: "sleep", help: "Sleep for a day", params: .Day, path: "/sleep-service/sleep/dailySleep?date={date}" },
-        Endpoint { name: "heart-rate", help: "Heart rate for a day", params: .Day, path: "/wellness-service/wellness/dailyHeartRate?date={date}" },
-        Endpoint { name: "hrv", help: "Heart rate variability summary and readings for a day", params: .Day, path: "/hrv-service/hrv/{date}" },
-        Endpoint { name: "spo2", help: "Blood oxygen and acclimation for a day", params: .Day, path: "/wellness-service/wellness/daily/spo2acclimation/{date}" },
-        Endpoint { name: "fitness-age", help: "Fitness age for a day", params: .Day, path: "/fitnessage-service/fitnessage/v2/{date}" },
-        Endpoint { name: "food-logs", help: "Nutrition food logs for a day", params: .Day, path: "/nutrition-service/food/logs/{date}" },
-        Endpoint { name: "menstrual-cycle-summary", help: "Menstrual cycle summary for a day", params: .Day, path: "/periodichealth-service/menstrualcycle/summary/{date}" },
-        Endpoint { name: "menstrual-cycle-day-view", help: "Menstrual cycle day view", params: .DayAndToday, path: "/periodichealth-service/menstrualcycle/dayview/{date}?todayDate={today}" },
-
-        Endpoint { name: "daily-summaries", help: "Daily summaries", params: .Range, path: "/usersummary-service/v2/dailysummaries?startDate={from}&endDate={to}" },
+        Endpoint { name: "daily-summary", help: "One day's totals, such as steps, calories, heart rate and stress", params: .Day, path: "/usersummary-service/usersummary/daily?calendarDate={date}" },
+        Endpoint { name: "daily-summaries", help: "Totals for each day in a range, grouped by topic", params: .Range, path: "/usersummary-service/v2/dailysummaries?startDate={from}&endDate={to}" },
         Endpoint { name: "steps", help: "Daily steps", params: .Range, path: "/usersummary-service/stats/steps/daily/{from}/{to}" },
-        Endpoint { name: "stress", help: "Daily stress", params: .Range, path: "/usersummary-service/stats/stress/daily/{from}/{to}" },
-        Endpoint { name: "hydration", help: "Daily hydration", params: .Range, path: "/usersummary-service/stats/hydration/daily/{from}/{to}" },
-        Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/wellness/bodyBattery/reports/daily?startDate={from}&endDate={to}" },
-        Endpoint { name: "sleep-summaries", help: "Daily sleep summaries", params: .Range, path: "/sleep-service/sleep/dailySleepSummariesByDate?startDate={from}&endDate={to}" },
-        Endpoint { name: "hrv-summaries", help: "Daily heart rate variability summaries", params: .Range, path: "/hrv-service/hrv/daily/{from}/{to}" },
-        Endpoint { name: "vo2-max", help: "Daily VO2 max", params: .Range, path: "/metrics-service/metrics/maxmet/daily/{from}/{to}" },
-        Endpoint { name: "weight-measurements", help: "Weight measurements", params: .Range, path: "/weight-service/weight/range/{from}/{to}?includeAll=true" },
-        Endpoint { name: "effective-weight-goals", help: "Weight goals in effect", params: .Range, path: "/goal-service/goal/user/effective/weightgoal/{from}/{to}" },
-        Endpoint { name: "wellness-activity-summaries", help: "Wellness activity summaries", params: .Range, path: "/wellnessactivity-service/activity/summary/range/{from}/{to}" },
 
         Endpoint { name: "activities", help: "Search your activities, newest first", params: .Search, path: "/activitylist-service/activities/search/activities?start={start}&limit={limit}{filters}" },
         Endpoint { name: "activity", help: "One activity's details", params: .Activity, path: "/activity-service/activity/{id}" },
         Endpoint { name: "activity-workouts", help: "Workouts linked to an activity", params: .Activity, path: "/activity-service/activity/{id}/workouts" },
         Endpoint { name: "activity-download", help: "Save an activity's original file as a ZIP", params: .Activity, path: "/download-service/files/activity/{id}", reply: .Zip },
+        Endpoint { name: "activity-types", help: "The types and sub-types `activities` can filter on", params: .Fixed, path: "/activity-service/activity/activityTypes/simple" },
+        Endpoint { name: "wellness-activity-summaries", help: "Wellness activity summaries", params: .Range, path: "/wellnessactivity-service/activity/summary/range/{from}/{to}" },
+
+        Endpoint { name: "sleep", help: "Sleep for a day", params: .Day, path: "/sleep-service/sleep/dailySleep?date={date}" },
+        Endpoint { name: "sleep-summaries", help: "The same as `sleep`, for each day in a range", params: .Range, path: "/sleep-service/sleep/dailySleepSummariesByDate?startDate={from}&endDate={to}" },
+
+        Endpoint { name: "heart-rate", help: "Heart rate for a day", params: .Day, path: "/wellness-service/wellness/dailyHeartRate?date={date}" },
+        Endpoint { name: "heart-rate-zones", help: "Your heart rate zones", params: .Fixed, path: "/biometric-service/heartRateZones/v2" },
+        Endpoint { name: "hrv", help: "Heart rate variability for a day, with every reading", params: .Day, path: "/hrv-service/hrv/{date}" },
+        Endpoint { name: "hrv-summaries", help: "Heart rate variability for each day in a range, without the readings", params: .Range, path: "/hrv-service/hrv/daily/{from}/{to}" },
+
+        Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/wellness/bodyBattery/reports/daily?startDate={from}&endDate={to}" },
+        Endpoint { name: "stress", help: "Daily stress", params: .Range, path: "/usersummary-service/stats/stress/daily/{from}/{to}" },
+        Endpoint { name: "spo2", help: "Blood oxygen and acclimation for a day", params: .Day, path: "/wellness-service/wellness/daily/spo2acclimation/{date}" },
+        Endpoint { name: "vo2-max", help: "Daily VO2 max", params: .Range, path: "/metrics-service/metrics/maxmet/daily/{from}/{to}" },
+        Endpoint { name: "fitness-age", help: "Fitness age for a day", params: .Day, path: "/fitnessage-service/fitnessage/v2/{date}" },
+
+        Endpoint { name: "food-logs", help: "Nutrition food logs for a day", params: .Day, path: "/nutrition-service/food/logs/{date}" },
+        Endpoint { name: "hydration", help: "Daily hydration", params: .Range, path: "/usersummary-service/stats/hydration/daily/{from}/{to}" },
+        Endpoint { name: "weight-measurements", help: "Weight measurements", params: .Range, path: "/weight-service/weight/range/{from}/{to}?includeAll=true" },
+        Endpoint { name: "effective-weight-goals", help: "Weight goals in effect", params: .Range, path: "/goal-service/goal/user/effective/weightgoal/{from}/{to}" },
+
+        Endpoint { name: "menstrual-cycle-summary", help: "Menstrual cycle summary for a day", params: .Day, path: "/periodichealth-service/menstrualcycle/summary/{date}" },
+        Endpoint { name: "menstrual-cycle-day-view", help: "Menstrual cycle day view", params: .DayAndToday, path: "/periodichealth-service/menstrualcycle/dayview/{date}?todayDate={today}" },
+
+        Endpoint { name: "profile-settings", help: "Your profile settings", params: .Fixed, path: "/userprofile-service/userprofile/settings" },
 
         Endpoint { name: "get", help: "Any other GET endpoint", params: .Path, path: "{path}" },
     ]
