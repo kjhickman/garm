@@ -1,7 +1,7 @@
 /// `garm`: your own Garmin data, from a terminal.
 namespace garm
 
-/// The same as in `package.blood`, which a program can't read. A test compares the two.
+/// The only place the version is. A release's tag has to be `v` and then this.
 pub const VERSION: str = "0.1.0"
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Tty } {

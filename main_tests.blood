@@ -66,10 +66,8 @@ test "no arguments prints the help, even without a key" {
     assert help == help_for(["--help"])?
 }
 
-test "--version prints the version in package.blood" {
-    let manifest = provide { std.sys.Fs = std.sys.SystemFs } { std.sys.Fs.read_text("package.blood")? }
-    let version = manifest.split_once("\n    version: \"")?.after.split_once("\"")?.before
-    assert help_for(["--version"])? == "$version\n"
+test "--version prints only the number" {
+    assert help_for(["--version"])? == "$VERSION\n"
 }
 
 test "a usage error exits 2 without asking Garmin" {
