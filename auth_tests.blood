@@ -136,9 +136,9 @@ test "a run trades the key once, even when it can't save the token" {
         set_scene()
         Script.answer(200, token(NOW + 86_400))
         Script.answer(400, "{}")
+        Script.answer(200, "{\"measurementSystem\":\"metric\"}")
         Script.answer(200, "[{\"calendarDate\":\"2026-03-01\"}]")
         Script.answer(200, "[{\"calendarDate\":\"2026-03-02\"}]")
-        Script.answer(200, "{\"measurementSystem\":\"metric\"}")
         assert run(["steps", "--from", "2026-03-01", "--to", "2026-03-02", "--table"]) == 0
         let sent = Script.sent()
         assert sent.len() == 5 && sent[0] == EXCHANGE
