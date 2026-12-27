@@ -29,6 +29,9 @@ pub struct Endpoint {
     pub params: Params
     pub path: str
     pub reply: Reply = .Json
+    /// The most days Garmin sends at once, found by asking. `.None` if that isn't known, or if the
+    /// answers for fewer days can't be joined.
+    pub most_days: Option<u64> = .None
     /// What `--table` prints. `.None` if the command doesn't offer it.
     pub table: Option<Table> = .None
 }
@@ -52,7 +55,7 @@ pub fn endpoints() -> Vec<Endpoint> {
                 Column { heading: "BB low", field: "bodyBattery.minValue", kind: .Whole },
             ]
         }) },
-        Endpoint { name: "steps", help: "Daily steps", params: .Range, path: "/usersummary-service/stats/steps/daily/{from}/{to}", table: .Some(Table {
+        Endpoint { name: "steps", help: "Daily steps", params: .Range, path: "/usersummary-service/stats/steps/daily/{from}/{to}", most_days: .Some(28), table: .Some(Table {
             columns: [
                 Column { heading: "Date", field: "calendarDate", kind: .Text },
                 Column { heading: "Steps", field: "totalSteps", kind: .Whole },
@@ -79,7 +82,7 @@ pub fn endpoints() -> Vec<Endpoint> {
         Endpoint { name: "wellness-activity-summaries", help: "Wellness activity summaries", params: .Range, path: "/wellnessactivity-service/activity/summary/range/{from}/{to}" },
 
         Endpoint { name: "sleep", help: "Sleep for a day", params: .Day, path: "/sleep-service/sleep/dailySleep?date={date}" },
-        Endpoint { name: "sleep-summaries", help: "The same as `sleep`, for each day in a range", params: .Range, path: "/sleep-service/sleep/dailySleepSummariesByDate?startDate={from}&endDate={to}", table: .Some(Table {
+        Endpoint { name: "sleep-summaries", help: "The same as `sleep`, for each day in a range", params: .Range, path: "/sleep-service/sleep/dailySleepSummariesByDate?startDate={from}&endDate={to}", most_days: .Some(32), table: .Some(Table {
             columns: [
                 Column { heading: "Date", field: "calendarDate", kind: .Text },
                 Column { heading: "Score", field: "sleepScores.overall.value", kind: .Whole },
@@ -107,14 +110,14 @@ pub fn endpoints() -> Vec<Endpoint> {
             ]
         }) },
 
-        Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/wellness/bodyBattery/reports/daily?startDate={from}&endDate={to}", table: .Some(Table {
+        Endpoint { name: "body-battery", help: "Daily Body Battery", params: .Range, path: "/wellness-service/wellness/bodyBattery/reports/daily?startDate={from}&endDate={to}", most_days: .Some(31), table: .Some(Table {
             columns: [
                 Column { heading: "Date", field: "date", kind: .Text },
                 Column { heading: "Charged", field: "charged", kind: .Whole },
                 Column { heading: "Drained", field: "drained", kind: .Whole },
             ]
         }) },
-        Endpoint { name: "stress", help: "Daily stress", params: .Range, path: "/usersummary-service/stats/stress/daily/{from}/{to}", table: .Some(Table {
+        Endpoint { name: "stress", help: "Daily stress", params: .Range, path: "/usersummary-service/stats/stress/daily/{from}/{to}", most_days: .Some(28), table: .Some(Table {
             columns: [
                 Column { heading: "Date", field: "calendarDate", kind: .Text },
                 Column { heading: "Average", field: "values.overallStressLevel", kind: .Whole },
@@ -125,11 +128,11 @@ pub fn endpoints() -> Vec<Endpoint> {
             ]
         }) },
         Endpoint { name: "spo2", help: "Blood oxygen and acclimation for a day", params: .Day, path: "/wellness-service/wellness/daily/spo2acclimation/{date}" },
-        Endpoint { name: "vo2-max", help: "Daily VO2 max", params: .Range, path: "/metrics-service/metrics/maxmet/daily/{from}/{to}" },
+        Endpoint { name: "vo2-max", help: "Daily VO2 max", params: .Range, path: "/metrics-service/metrics/maxmet/daily/{from}/{to}", most_days: .Some(367) },
         Endpoint { name: "fitness-age", help: "Fitness age for a day", params: .Day, path: "/fitnessage-service/fitnessage/v2/{date}" },
 
         Endpoint { name: "food-logs", help: "Nutrition food logs for a day", params: .Day, path: "/nutrition-service/food/logs/{date}" },
-        Endpoint { name: "hydration", help: "Daily hydration", params: .Range, path: "/usersummary-service/stats/hydration/daily/{from}/{to}" },
+        Endpoint { name: "hydration", help: "Daily hydration", params: .Range, path: "/usersummary-service/stats/hydration/daily/{from}/{to}", most_days: .Some(31) },
         Endpoint { name: "weight-measurements", help: "Weight measurements", params: .Range, path: "/weight-service/weight/range/{from}/{to}?includeAll=true", table: .Some(Table {
             rows: "dailyWeightSummaries"
             columns: [

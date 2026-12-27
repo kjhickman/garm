@@ -114,7 +114,7 @@ priv fn query(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Dat
             let from = first ?? std.time.add_days(to, -6)
             in_order(m, cmd, from, to)?
             let count = (std.time.days_from_civil(to) - std.time.days_from_civil(from)).to_u64() + 1
-            .Range(Days { template: row.path.clone(), first: from, count })
+            .Range(Days { template: row.path.clone(), first: from, count, most: row.most_days })
         }
         .Activity => {
             let id = number(m, cmd, "id")? ?? 0

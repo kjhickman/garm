@@ -6,6 +6,11 @@ priv fn steps(from: str, to: str) -> Vec<str> {
     ["steps", "--from", from.clone(), "--to", to.clone()]
 }
 
+/// A range command that doesn't know Garmin's limit.
+priv fn wellness(from: str, to: str) -> Vec<str> {
+    ["wellness-activity-summaries", "--from", from.clone(), "--to", to.clone()]
+}
+
 /// The first and last day of each request in `ran`.
 priv fn asked(ran: Ran) -> Vec<str> {
     [std.text.join(["$date" for date in dates_in(line)], " to ") for line in ran.sent]
@@ -27,21 +32,23 @@ test "a range Garmin won't send at once has every day once, in order" {
         ("2026-02-28", "2026-03-01", 2),
     ]
     for (from, to, days) in ranges {
-        let whole = ran_against(steps(from, to), [], .Some(days))?
+        let whole = ran_against(wellness(from, to), [], .Some(days))?
         assert whole.code == 0 && whole.sent.len() == 1
         assert whole.out.split("calendarDate").len() == days + 1
         for most in [1u64, 2, 3, 28, 31, 45, 364] {
             if most < days {
-                let split = ran_against(steps(from, to), [], .Some(most))?
-                assert split.code == 0 && split.sent.len() > 1
-                assert split.out == whole.out
+                for args in [steps(from, to), wellness(from, to)] {
+                    let split = ran_against(args, [], .Some(most))?
+                    assert split.code == 0 && split.sent.len() > 1
+                    assert split.out == whole.out
+                }
             }
         }
     }
 }
 
 test "a refused range is halved until Garmin agrees, and that length is kept" {
-    let leap = ran_against(steps("2024-02-20", "2024-03-05"), [], .Some(4))?
+    let leap = ran_against(wellness("2024-02-20", "2024-03-05"), [], .Some(4))?
     assert asked(leap) == [
         "2024-02-20 to 2024-03-05",
         "2024-02-20 to 2024-02-27",
@@ -50,15 +57,15 @@ test "a refused range is halved until Garmin agrees, and that length is kept" {
         "2024-02-28 to 2024-03-02",
         "2024-03-03 to 2024-03-05",
     ]
-    assert ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(28))?.sent.len() == 4 + 16
-    assert ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(100))?.sent.len() == 2 + 4
+    assert ran_against(wellness("2025-03-03", "2026-03-02"), [], .Some(28))?.sent.len() == 4 + 16
+    assert ran_against(wellness("2025-03-03", "2026-03-02"), [], .Some(100))?.sent.len() == 2 + 4
 }
 
 test "once Garmin agrees to a length, the rest is asked for eight pieces at a time" {
-    let year = ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(28))?
+    let year = ran_against(wellness("2025-03-03", "2026-03-02"), [], .Some(28))?
     assert year.code == 0 && year.groups == [1, 1, 1, 1, 1, 8, 7]
 
-    let three_years = ran_against(steps("2023-03-04", "2026-03-02"), [], .Some(28))?
+    let three_years = ran_against(wellness("2023-03-04", "2026-03-02"), [], .Some(28))?
     assert three_years.code == 0 && three_years.groups == [1, 1, 1, 1, 1, 1, 1, 8, 8, 8, 8, 8, 8, 8, 4]
     assert three_years.out.split("calendarDate").len() == 1095 + 1
 
@@ -68,6 +75,16 @@ test "once Garmin agrees to a length, the rest is asked for eight pieces at a ti
         let (before, after) = (dates_in(pieces[i - 1]), dates_in(pieces[i]))
         assert after[0] == std.time.add_days(before[1], 1)
     }
+}
+
+test "a range starts at Garmin's limit when that's known" {
+    let year = ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(28))?
+    assert year.code == 0 && year.groups == [8, 6]
+    assert year.err.contains("14 requests") && year.err.contains("28 days")
+
+    let month = ran_against(steps("2026-03-01", "2026-03-31"), [], .Some(28))?
+    assert month.code == 0 && asked(month) == ["2026-03-01 to 2026-03-28", "2026-03-29 to 2026-03-31"]
+    assert month.groups == [2]
 }
 
 test "a length refused inside a group is halved from there, and the group's later answers are dropped" {
@@ -130,7 +147,7 @@ test "a length refused partway is halved again, and the earlier days are kept" {
 }
 
 test "a 400 that isn't about length ends at a single day" {
-    let year = ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(0))?
+    let year = ran_against(wellness("2025-03-03", "2026-03-02"), [], .Some(0))?
     assert year.code == 1 && year.out == "" && year.err.contains("400")
     assert year.sent.len() == 10
     assert asked(year)[9] == "2025-03-03 to 2025-03-03"
@@ -196,7 +213,7 @@ test "a table is the same from one answer or several" {
 }
 
 test "one note says how many requests a long range takes" {
-    let year = ran_against(steps("2025-03-03", "2026-03-02"), [], .Some(28))?
+    let year = ran_against(wellness("2025-03-03", "2026-03-02"), [], .Some(28))?
     assert year.err.lines().len() == 1
     for part in ["365 days", "16 requests", "23 days"] {
         assert year.err.contains(part)

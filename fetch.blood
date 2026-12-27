@@ -7,6 +7,8 @@ pub struct Days {
     pub template: str
     pub first: std.time.Date
     pub count: u64
+    /// The most of them to ask for at once. `.None` if Garmin's limit isn't known.
+    pub most: Option<u64>
 }
 
 /// The path for only `count` of `days`, after the first `skip`.
@@ -60,13 +62,14 @@ priv const PIECES_TOGETHER: u64 = 8
 /// length it would accept. So a 400 halves the days asked for until Garmin agrees or a single day
 /// is refused, and the answers are joined into one list.
 ///
-/// A length Garmin hasn't agreed to is asked for alone, because more requests of it would all be
-/// refused. After that the pieces go `PIECES_TOGETHER` at a time and not all at once, so that a
-/// long range can wait out a rate limit in each group, and a failure ends the run within one.
+/// The first length tried is `days.most`, if that's known. Any other length Garmin hasn't agreed to
+/// is asked for alone, because more requests of it would all be refused. After that the pieces go
+/// `PIECES_TOGETHER` at a time and not all at once, so that a long range can wait out a rate limit
+/// in each group, and a failure ends the run within one.
 priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Garmin } fails { Failure } {
     let joined = std.bytes.Bytes.from_vec(b"[")
-    let size = days.count
-    let agreed = false
+    let size = days.most ?? days.count
+    let agreed = days.most.is_some()
     let done: u64 = 0
     while done < days.count {
         let lengths: Vec<u64> = []
