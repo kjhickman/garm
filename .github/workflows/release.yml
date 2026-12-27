@@ -23,7 +23,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      # Its cache runs on Node 20, which GitHub warns about, and saves no time here.
       - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.24
+        with:
+          cache: 'false'
       - run: blood pkg fetch
       # Without BLOOD_NO_RELR, the Linux binary needs glibc 2.36 instead of 2.34.
       - run: blood build
