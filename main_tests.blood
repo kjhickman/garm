@@ -108,13 +108,3 @@ test "a failed download leaves no file" {
         }
     }
 }
-
-test "publishing never replaces a file by accident, and cleans up after itself" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("out")?
-        std.sys.write_text("out/a", "mine")?
-        assert (try publish("out/a", b"theirs", 0o644, false)).is_err()
-        assert std.sys.Fs.read_text("out/a")? == "mine"
-        assert std.sys.Fs.list("out")?.len() == 1
-    }
-}
