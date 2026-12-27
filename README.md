@@ -14,7 +14,7 @@ install garm ~/.local/bin/
 
 Blood breaks compatibility between releases, so `package.blood` pins the version.
 
-`blood build` makes an optimized build. `blood run` makes an unoptimized one unless you pass `--release`. Use the optimized build with your real key, because it's the only one that the checks in [How it connects to Garmin](#how-it-connects-to-garmin) were made on.
+Use `blood build`, not `blood run`, which makes an unoptimized build by default. Blood's authors say never to use real secrets in one.
 
 ## Log in
 
@@ -123,40 +123,23 @@ These commands have tables: `activities`, `body-battery`, `daily-summaries`, `hr
 
 Garmin trades your key for a token that lasts 24 hours. `garm` saves the token in `$XDG_CACHE_HOME/garmin/token.json`, or in `~/.cache/garmin/token.json` if that variable isn't set. Only your user can read the file. It holds the token, its expiry time, and a SHA-256 hash of the key, but not the key.
 
-`garm` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. `garm status` always asks for a new one, because that checks the key. If Garmin turns down a saved token, `garm` replaces it and sends the requests that Garmin turned down once more. The only other requests that `garm` sends again are ones that hit a [rate limit](#rate-limits). Blood's HTTP client can repeat a request too, in [one case](#the-request-that-bloods-client-repeats). You can delete the file at any time, and `garm logout` deletes it too.
+`garm` asks for a new token when the saved one has 5 minutes or less left, belongs to another key, or can't be read. `garm status` always asks for a new one, because that checks the key. If Garmin turns down a saved token, `garm` replaces it and sends the requests that Garmin turned down once more. The only other requests that `garm` sends again are ones that hit a [rate limit](#rate-limits). Blood's HTTP client also repeats a GET if Garmin closes an open connection without answering it. You can delete the file at any time, and `garm logout` deletes it too.
 
 ## How it connects to Garmin
 
-`garm` sends its requests with Blood's own HTTP client, over Blood's own TLS. Earlier versions ran the system's `curl` once for every request, and each `curl` opened a new connection. Now `garm` sends requests together and keeps its connections open between them. On one Mac, `garm today` took 0.9 seconds with `curl` and takes 0.2 seconds now. A year of steps took 2.2 seconds and takes 0.7 seconds.
+`garm` uses Blood's own HTTP client and TLS. It connects only to `personal.connectapi.garmin.com`, only over HTTPS, and it doesn't follow redirects.
 
 ### The TLS isn't audited
 
-Blood's authors call its TLS and cryptography "early pre-alpha and unaudited", and they say not to use them in production. `garm` uses them to carry your key, your token, and your health data. A flaw in them could let someone on the network between you and Garmin read all three, or answer in Garmin's place. The TLS library that `curl` uses has had many years of attacks and fixes. Blood's has had no audit.
+Blood's authors call their TLS "early pre-alpha and unaudited", and they say not to use it in production. A flaw could let someone on the network between you and Garmin read your key, your token, and your health data, or answer in Garmin's place. With Blood 0.0.24, test builds of `garm` refused another site's server, a self-signed certificate, and an expired one. Those checks catch plain mistakes, but they don't replace an audit.
 
-These facts limit what a flaw can cost you:
+If you think someone else has your key, delete it on [Garmin's Personal API token page](https://connect.garmin.com/app/settings/personalApiToken). Its tokens then stop working too. If you don't want the risk, commit `2c664b7` is the last one that runs `curl` instead.
 
-- The key is for Garmin's Personal API, which Garmin describes as a way to retrieve your own data. The key isn't your Garmin password, and `garm` never asks for that.
-- You can delete the key on [Garmin's Personal API token page](https://connect.garmin.com/app/settings/personalApiToken) at any time, and its tokens stop working with it. Delete it if you think someone else has it.
-- `garm` sends the key only when it trades the key for a token. Every other request carries the token, which lasts 24 hours.
-- `garm` connects to `personal.connectapi.garmin.com` and to no other host, and only over HTTPS. It doesn't follow redirects. It refuses to connect if that name leads to a private address.
+### Certificates and proxies
 
-With Blood 0.0.24, a test build of `garm` refused each of these: another site's server in Garmin's place, a server with a certificate that it signed itself, and Garmin's own server after the test set the clock 30 years ahead. Those checks catch the plain mistakes. They don't replace an audit.
+`garm` trusts the certificate authorities in `/etc/ssl/cert.pem`, the file that the system's `curl` reads on macOS. It doesn't ask the Keychain, which takes 0.2 seconds longer, so authorities that you add or distrust there make no difference. If the file is missing or empty, `garm` uses the authorities that Blood finds for your system.
 
-If you don't want this risk, use commit `2c664b7`, the last one that ran `curl`.
-
-### The certificates it trusts
-
-`garm` trusts the certificate authorities in `/etc/ssl/cert.pem`, the file that the system's `curl` reads on macOS. If that file is missing or empty, `garm` uses the authorities that Blood finds for your operating system. On macOS those come from the Keychain, and asking the Keychain adds 0.2 seconds to every run that connects.
-
-`garm` reads the file and not the Keychain, so on macOS it doesn't see what you changed in the Keychain. It doesn't trust an authority that you added there. It still trusts an authority that you marked as untrusted there, if the file lists it.
-
-### Proxies
-
-`garm` connects to Garmin directly. It ignores `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`, which earlier versions obeyed because `curl` does. If your network reaches the internet only through a proxy, `garm` can't connect. If a proxy on your network decrypts TLS and signs with its own certificate authority, `garm` refuses its certificates unless `/etc/ssl/cert.pem` lists that authority.
-
-### The request that Blood's client repeats
-
-`garm` repeats a request only after Garmin turns down a saved token or sets a rate limit. Blood's client adds one case of its own. If Garmin closes a connection that `garm` kept open, and a GET on that connection gets no part of an answer, the client sends that GET once more on a new connection. The client never repeats the request that carries the key.
+`garm` ignores `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`. It can't connect from a network that requires a proxy.
 
 ## Add an endpoint
 
