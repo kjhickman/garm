@@ -33,7 +33,7 @@ priv fn set_day() needs { Script, std.sys.Env.TestControl } {
 /// Runs `today --date 2026-12-26` on a full day, except for `changes`, each a path with another
 /// status and body.
 priv fn day_with(changes: Vec<(str, u64, str)>) -> Ran fails { std.Malformed } {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         set_day()
         for (path, status, body) in changes {
             Script.answer_path(path, status, body)
@@ -215,7 +215,7 @@ test "when several requests fail, the first of them is the one reported" {
 }
 
 test "a request that gets no answer fails the day like any other" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         set_day()
         Script.lose(ACTIVITIES, "the line went dead")
         Script.answer_path(SLEEP, 500, "sleep failed")

@@ -13,7 +13,7 @@ priv fn write_key_file(text: str) needs { std.sys.Fs } fails { std.sys.IoError }
 }
 
 test "the key comes from the environment first and the key file second" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         write_key_file(" \n from-file\t\r\n\n")?
         std.sys.Env.Test.set(KEY_NAME, KEY)
@@ -35,7 +35,7 @@ test "the key comes from the environment first and the key file second" {
 }
 
 test "the key file follows XDG_CONFIG_HOME" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         write_key_file("from-home")?
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/etc/me")
@@ -49,7 +49,7 @@ test "the key file follows XDG_CONFIG_HOME" {
 
 test "without a key nothing is sent, and the message says how to log in" {
     for text in ["", "\n", " \t\r\n"] {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             std.sys.write_text(".env", "GARMIN_API_KEY=from-dotenv\n")?
             if !text.is_empty() {
@@ -65,7 +65,7 @@ test "without a key nothing is sent, and the message says how to log in" {
 }
 
 test "a key file that can't be used is an error that names it" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         std.sys.Fs.make_dir_all(KEY_FILE)?
         assert run(["heart-rate-zones"]) == 1
@@ -73,7 +73,7 @@ test "a key file that can't be used is an error that names it" {
         assert std.sys.Stdio.Capture.stderr_text()?.contains(KEY_FILE)
     }
     for text in ["two words", "two\nlines", "caf\u{e9}", "a\x1bb"] {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             write_key_file(text)?
             assert run(["heart-rate-zones"]) == 1
@@ -88,7 +88,7 @@ test "what to do about a refused key depends on where it came from" {
     let refusals: Vec<Vec<u64>> = [[401], [200, 401]]
     for from_file in [false, true] {
         for statuses in refusals {
-            provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+            provide { NewUser } {
                 move_in()
                 if from_file {
                     write_key_file(KEY)?

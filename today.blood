@@ -56,7 +56,7 @@ priv fn day_lines() -> Vec<Line> {
 }
 
 /// Prints what Garmin has about `date`, once every answer is in. The requests go out together.
-pub fn show_day(date: std.time.Date) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+pub fn show_day(date: std.time.Date) needs { Garmin } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
     let lines = day_lines()
     let sources = endpoints()

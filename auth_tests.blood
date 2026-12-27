@@ -207,7 +207,7 @@ test "a saved token turned down partway through a range is replaced once" {
 }
 
 test "a saved token turned down for some of a group is replaced once, and only those requests are sent again" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         set_day()
         let (old, new) = (token(2_000_000_000), token(2_000_000_001))
         assert run(["today", "--date", "2026-12-26"]) == 0
@@ -237,7 +237,7 @@ test "a saved token turned down for some of a group is replaced once, and only t
 }
 
 test "a new token turned down for some of a group isn't replaced" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         set_day()
         Script.answer_once(SLEEP, 401, "")
         assert run(["today", "--date", "2026-12-26"]) == 1
@@ -248,7 +248,7 @@ test "a new token turned down for some of a group isn't replaced" {
 }
 
 test "a key refused while a group waits fails the requests that needed it" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         set_day()
         assert run(["today", "--date", "2026-12-26"]) == 0
         std.sys.Stdio.Capture.clear_stdout()

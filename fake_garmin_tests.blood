@@ -125,6 +125,9 @@ pub layer Terminal: std.sys.Tty needs { Script } {
     fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } { Script.note("echo on") }
 }
 
+/// A computer that nobody has used yet, and a Garmin that answers from the script.
+pub bundle NewUser = { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture }
+
 priv fn range_answer(path: str, most: u64) -> Response {
     let dates = dates_in(path)
     let (first, last) = (std.time.days_from_civil(dates[0]), std.time.days_from_civil(dates[1]))
@@ -160,7 +163,7 @@ pub struct Ran {
 /// Runs `args` for a new user, against a Garmin that gives `answers` in order and then, with
 /// `most_days`, answers ranges.
 pub fn ran_against(args: Vec<str>, answers: Vec<(u64, str)>, most_days: Option<u64>) -> Ran fails { std.Malformed } {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         Script.answer(200, token(2_000_000_000))

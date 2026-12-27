@@ -100,7 +100,7 @@ test "when pieces of a group fail, the first is reported and nothing more is ask
 }
 
 test "a piece that gets no answer fails the range" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         Script.answer(200, token(2_000_000_000))

@@ -3,7 +3,7 @@ namespace garm
 priv const TOKEN_FILE: str = "/home/me/.cache/garmin/token.json"
 
 test "a piped key is saved, and later commands use it" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         let t = token(2_000_000_000)
         std.sys.Stdio.Capture.feed_text("  $KEY\r\n\n")
@@ -30,7 +30,7 @@ test "a piped key is saved, and later commands use it" {
 }
 
 test "a key typed at a terminal is hidden, and the terminal is back to normal before Garmin is asked" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         std.sys.Stdio.Capture.set_tty(true)
         std.sys.Stdio.Capture.feed_text("$KEY\r")
@@ -46,7 +46,7 @@ test "a key typed at a terminal is hidden, and the terminal is back to normal be
 
 test "leaving the prompt without a key changes nothing" {
     for typed in ["\r", "half a k\x03", "half a k\x04", "half a k"] {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             write_key_file("old-key")?
             std.sys.Stdio.Capture.set_tty(true)
@@ -67,7 +67,7 @@ test "input that can't be a key is refused without a request or a copy of it" {
             if typed && (input.contains("\n") || input.contains("\x7f") || input.is_empty()) {
                 continue
             }
-            provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+            provide { NewUser } {
                 move_in()
                 write_key_file("old-key")?
                 std.sys.Stdio.Capture.set_tty(typed)
@@ -90,7 +90,7 @@ test "input that can't be a key is refused without a request or a copy of it" {
 test "a key given as an argument is refused without repeating it" {
     let mistakes: Vec<Vec<str>> = [["login", KEY.clone()], ["login", KEY.clone(), KEY.clone()], ["login", "--", KEY.clone()], ["login", "--key", KEY.clone()], ["login", "--key=$KEY"]]
     for args in mistakes {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             std.sys.Stdio.Capture.feed_text(KEY)
             assert run(args) == 2
@@ -103,7 +103,7 @@ test "a key given as an argument is refused without repeating it" {
 test "a key Garmin refuses leaves an earlier login as it was" {
     let refusals: Vec<(u64, str)> = [(401, "bad key $KEY"), (500, "$KEY"), (200, "not a token")]
     for (status, body) in refusals {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             let old = token(2_000_000_000)
             std.sys.Stdio.Capture.feed_text("old-key")
@@ -130,7 +130,7 @@ test "a key Garmin refuses leaves an earlier login as it was" {
 }
 
 test "a first key Garmin refuses saves nothing" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         std.sys.Stdio.Capture.feed_text(KEY)
         Script.answer(401, "")
@@ -140,7 +140,7 @@ test "a first key Garmin refuses saves nothing" {
 }
 
 test "logging in again replaces the key and the token" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         let (old, new) = (token(2_000_000_000), token(2_000_000_001))
         std.sys.Stdio.Capture.feed_text("old-key")
@@ -158,7 +158,7 @@ test "logging in again replaces the key and the token" {
 }
 
 test "login says when the environment overrides the key it saved" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         std.sys.Env.Test.set(KEY_NAME, "from-env")
         std.sys.Stdio.Capture.feed_text(KEY)
@@ -182,7 +182,7 @@ test "a login that can't be saved fails" {
         let said = std.sys.Stdio.Capture.stderr_text()?
         assert said.contains("the key wasn't saved") && !said.contains("logged in") && !said.contains(KEY)
     }
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         std.sys.Stdio.Capture.feed_text(KEY)
         assert run(["login"]) == 1
         assert Script.sent().is_empty()
@@ -217,7 +217,7 @@ test "only the user can read the saved key, and a directory that's already there
 }
 
 test "logout deletes the key and the token, and can be repeated" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         std.sys.Stdio.Capture.feed_text(KEY)
         Script.answer(200, token(2_000_000_000))
@@ -243,7 +243,7 @@ test "logout deletes the key and the token, and can be repeated" {
 
 test "logout says when the environment still has a key" {
     for logged_in in [false, true] {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             std.sys.Env.Test.set(KEY_NAME, KEY)
             if logged_in {
@@ -260,7 +260,7 @@ test "logout says when the environment still has a key" {
 
 test "logout deletes what it can and names what's left" {
     for (stuck, other) in [(KEY_FILE, TOKEN_FILE), (TOKEN_FILE, KEY_FILE)] {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             std.sys.Fs.make_dir_all("$stuck/full")?
             std.sys.Fs.make_dir_all(std.path.parent(other)?)?
@@ -288,7 +288,7 @@ test "status says which key Garmin accepts" {
         (.Some("not a key"), .Some(KEY), "Garmin accepts the key in $KEY_NAME\n"),
     ]
     for (in_file, in_environment, expected) in cases {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             move_in()
             if in_file is .Some(key) {
                 write_key_file(key)?
@@ -306,7 +306,7 @@ test "status says which key Garmin accepts" {
 }
 
 test "status checks the key itself, even with a saved token" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         std.sys.Stdio.Capture.feed_text(KEY)
         Script.answer(200, token(2_000_000_000))
@@ -324,7 +324,7 @@ test "status checks the key itself, even with a saved token" {
 }
 
 test "status without a key says how to log in" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         move_in()
         assert run(["status"]) == 1
         assert Script.sent().is_empty()

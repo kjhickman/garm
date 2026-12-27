@@ -8,7 +8,7 @@ priv layer EveningInTokyo: std.sys.Clock {
     fn sleep(_d: std.time.Duration) {}
 }
 
-priv fn run_signed_in(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
+priv fn run_signed_in(args: Vec<str>) -> u8 needs { Garmin, std.sys.Env.TestControl, std.sys.Tty } {
     std.sys.Env.Test.set("HOME", "/home/me")
     std.sys.Env.Test.set(KEY_NAME, KEY)
     run(args)

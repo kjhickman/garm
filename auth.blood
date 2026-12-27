@@ -24,8 +24,11 @@ pub struct Session {
     priv saved: bool
 }
 
+/// What it takes to sign in and ask Garmin for something.
+pub bundle Garmin = { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+
 /// Signs in with the token from an earlier run when there's a good one, or else with a new one.
-pub fn sign_in() -> Session needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+pub fn sign_in() -> Session needs { Garmin } fails { Failure, std.sys.IoError } {
     let key = find_key()?
     if saved_token(key.secret) is .Some(token) {
         return Session { key, token, saved: true }
@@ -37,7 +40,7 @@ pub fn sign_in() -> Session needs { Transport, std.sys.Clock, std.sys.Env, std.s
 /// Garmin's answers to GETs of `paths`, sent together, whatever their status. If Garmin turns
 /// down a token from an earlier run, the key is traded for a new one and only the requests it
 /// turned down are sent again. That happens once in a run.
-pub fn Session.get_all(mut session: Session, paths: [str], reply: Reply) -> Vec<Result<Response, Failure>> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn Session.get_all(mut session: Session, paths: [str], reply: Reply) -> Vec<Result<Response, Failure>> needs { Garmin } {
     let answers = send_patiently([authorized(session, path, reply) for path in paths])
     let refused = places_of(answers, 401)
     if refused.is_empty() || !session.saved {
@@ -64,7 +67,7 @@ priv fn authorized(session: Session, path: str, reply: Reply) -> Request {
 }
 
 /// Trades `key` for a token and saves it for the next run.
-priv fn new_token(key: Key) -> std.Redacted<str> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+priv fn new_token(key: Key) -> std.Redacted<str> needs { Garmin } fails { Failure } {
     let response = only(send_patiently([Request {
         method: .Post
         path: TOKEN_PATH.clone()

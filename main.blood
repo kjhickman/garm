@@ -13,7 +13,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs,
 
 /// Does what `args` ask and answers the exit status: 0, 1 when it couldn't be done, or 2 when
 /// `args` don't make sense.
-pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
+pub fn run(args: Vec<str>) -> u8 needs { Garmin, std.sys.Tty } {
     try {
         match parse(args, std.time.local(std.sys.Clock.wall())?.date)? {
             .LogIn => log_in()?
@@ -40,7 +40,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Transport, std.sys.Clock, std.sys.Env, 
     }
 }
 
-priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+priv fn print(job: Job) needs { Garmin } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
     let body = fetch(mut session, job.query, .Json)?
     if !body.is_empty() {
@@ -51,7 +51,7 @@ priv fn print(job: Job) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.F
 
 priv const NO_ROWS: str = "garm: Garmin has nothing to show for this"
 
-priv fn print_table(job: Job, table: Table) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+priv fn print_table(job: Job, table: Table) needs { Garmin } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
     let body = fetch(mut session, job.query, .Json)?
     if body.is_empty() {
@@ -71,7 +71,7 @@ priv fn print_table(job: Job, table: Table) needs { Transport, std.sys.Clock, st
     std.sys.Stdio.write_out(render(table, rows, units))?
 }
 
-priv fn save(job: Job, file: str, overwrite: bool) needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+priv fn save(job: Job, file: str, overwrite: bool) needs { Garmin } fails { Failure, std.sys.IoError } {
     let taken = Failure { message: "$file already exists. Pass --force to replace it, or -o to save elsewhere" }
     if !overwrite && std.sys.Fs.exists(file)? {
         fail taken

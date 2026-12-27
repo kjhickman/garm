@@ -31,7 +31,7 @@ pub fn Query.path(query: Query) -> str {
 }
 
 /// The body of Garmin's answer to `query`.
-pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Garmin } fails { Failure } {
     match query {
         .Path(path) => {
             let response = only(session.get_all([path.clone()], reply))?
@@ -43,7 +43,7 @@ pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Byte
 
 /// The bodies of Garmin's answers to `paths`, asked for together. If any of them failed, this
 /// fails as the first of those did, in the order of `paths`.
-pub fn fetch_all(mut session: Session, paths: [str], reply: Reply) -> Vec<std.bytes.Bytes> needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+pub fn fetch_all(mut session: Session, paths: [str], reply: Reply) -> Vec<std.bytes.Bytes> needs { Garmin } fails { Failure } {
     let bodies: Vec<std.bytes.Bytes> = []
     for answer in move session.get_all(paths, reply) {
         bodies.push(accept(answer?, paths[bodies.len()], session.token, session.key.source)?)
@@ -63,7 +63,7 @@ priv const PIECES_TOGETHER: u64 = 8
 /// A length Garmin hasn't agreed to is asked for alone, because more requests of it would all be
 /// refused. After that the pieces go `PIECES_TOGETHER` at a time and not all at once, so that a
 /// long range can wait out a rate limit in each group, and a failure ends the run within one.
-priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Garmin } fails { Failure } {
     let joined = std.bytes.Bytes.from_vec(b"[")
     let size = days.count
     let agreed = false

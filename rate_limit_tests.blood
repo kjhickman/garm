@@ -93,7 +93,7 @@ test "rate limits inside a group of pieces are waited out once, and the range co
 }
 
 test "a rate limit on the key exchange is waited out too" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         let t = token(2_000_000_000)
@@ -107,7 +107,7 @@ test "a rate limit on the key exchange is waited out too" {
 }
 
 test "a rate limited key exchange doesn't repeat the key" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set(KEY_NAME, KEY)
         Script.answer(429, "{\"retryInSeconds\": 5, \"key\": \"$KEY\"}")
@@ -119,7 +119,7 @@ test "a rate limited key exchange doesn't repeat the key" {
 }
 
 test "rate limits on some of a group are waited out once, and only those requests are sent again" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         set_day()
         Script.answer_once(SLEEP, 429, limited("3").1)
         Script.answer_once(SUMMARY, 429, limited("5").1)
@@ -136,7 +136,7 @@ test "rate limits on some of a group are waited out once, and only those request
 
 test "a group isn't waited for when one of its rate limits is too long or unclear" {
     for unusable in [limited("91").1, "{}", ""] {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+        provide { NewUser } {
             set_day()
             Script.answer_once(SUMMARY, 429, limited("3").1)
             Script.answer_once(HRV, 429, unusable)
@@ -150,7 +150,7 @@ test "a group isn't waited for when one of its rate limits is too long or unclea
 }
 
 test "a request of a group that's refused again after the wait is final" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, StoppedClock, Terminal, std.sys.Stdio.Capture } {
+    provide { NewUser } {
         set_day()
         Script.answer_once(ACTIVITIES, 429, limited("2").1)
         Script.answer_path(SLEEP, 429, limited("4").1)

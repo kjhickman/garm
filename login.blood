@@ -3,7 +3,7 @@ namespace garm
 
 /// Saves the key typed or piped in, once Garmin has traded it for a token. A key Garmin refuses
 /// changes nothing.
-pub fn log_in() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } fails { Failure, std.sys.IoError } {
+pub fn log_in() needs { Garmin, std.sys.Tty } fails { Failure, std.sys.IoError } {
     let .Some(path) = key_path() else {
         fail Failure { message: "no HOME or XDG_CONFIG_HOME, so there's nowhere to save a key" }
     }
@@ -47,7 +47,7 @@ pub fn log_out() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failur
 
 /// Prints where the key is, once Garmin has traded it for a token. That's done even when there's a
 /// saved token, because a token that works doesn't show that the key still does.
-pub fn show_status() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+pub fn show_status() needs { Garmin } fails { Failure, std.sys.IoError } {
     let key = find_key()?
     let _ = new_token(key)?
     let path = key_path() ?? ""
