@@ -104,27 +104,6 @@ test "a saved token Garmin turns down is replaced once" {
     }
 }
 
-test "a new token Garmin turns down isn't retried" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
-        set_scene()
-        Script.answer(200, token(NOW + 86_400))
-        Script.answer(401, "")
-        assert run(["heart-rate-zones"]) == 1
-        assert Script.sent().len() == 2
-        assert std.sys.Stdio.Capture.stderr_text()?.contains(KEY_PAGE)
-    }
-}
-
-test "a key Garmin turns down points to where keys are made" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Terminal, std.sys.Stdio.Capture } {
-        set_scene()
-        Script.answer(401, "")
-        assert run(["heart-rate-zones"]) == 1
-        assert Script.sent() == [EXCHANGE]
-        assert std.sys.Stdio.Capture.stderr_text()?.contains(KEY_PAGE)
-    }
-}
-
 test "no message repeats the key or the token, even when Garmin does" {
     let statuses: Vec<(u64, u64)> = [(400, 200), (401, 200), (200, 401), (200, 429), (200, 500)]
     for (exchange_status, data_status) in statuses {

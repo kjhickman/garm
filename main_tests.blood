@@ -24,27 +24,16 @@ test "today is the day it is where the user is" {
 }
 
 test "an empty answer prints nothing" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
-        Script.answer(200, token(2_000_000_000))
-        Script.answer(204, "")
-        assert run_signed_in(["hrv"]) == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == ""
-        assert std.sys.Stdio.Capture.stderr_text()? == ""
-    }
+    let ran = ran_against(["hrv"], [(204, "")], .None)?
+    assert ran.code == 0 && ran.out == "" && ran.err == ""
 }
 
 test "an error answer goes to stderr with its status, path and body" {
     let errors: Vec<(u64, str)> = [(302, "302"), (404, "404"), (429, "rate limited"), (503, "503")]
     for (status, clue) in errors {
-        provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
-            Script.answer(200, token(2_000_000_000))
-            Script.answer(status, "why it failed")
-            assert run_signed_in(["get", "/a/b"]) == 1
-            assert std.sys.Stdio.Capture.stdout_text()? == ""
-            let said = std.sys.Stdio.Capture.stderr_text()?
-            assert said.contains(clue) && said.contains("/a/b") && said.contains("why it failed")
-            assert Script.sent().len() == 2
-        }
+        let ran = ran_against(["get", "/a/b"], [(status, "why it failed")], .None)?
+        assert ran.code == 1 && ran.out == "" && ran.sent.len() == 1
+        assert ran.err.contains(clue) && ran.err.contains("/a/b") && ran.err.contains("why it failed")
     }
 }
 
@@ -71,11 +60,8 @@ test "--version prints only the number" {
 }
 
 test "a usage error exits 2 without asking Garmin" {
-    provide { Transport.Scripted, std.sys.MemFs, std.sys.Env.Test, EveningInTokyo, Terminal, std.sys.Stdio.Capture } {
-        assert run_signed_in(["get", "//evil.example"]) == 2
-        assert Script.sent().is_empty()
-        assert std.sys.Stdio.Capture.stdout_text()? == ""
-    }
+    let ran = ran_against(["get", "//evil.example"], [], .None)?
+    assert ran.code == 2 && ran.out == "" && ran.groups.is_empty()
 }
 
 test "a download is saved, and replaced only with --force" {

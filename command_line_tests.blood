@@ -83,7 +83,7 @@ test "every row's placeholders are filled by its kind" {
         match row.params {
             .Activity => args.push("42")
             .Path => args.push("/x")
-            .Fixed | .Day | .DayAndToday | .Range | .Search => {}
+            .Fixed | .Day | .Range | .Search => {}
         }
         let path = path_of(args)?
         assert path.starts_with("/") && !path.contains("{") && !path.contains("}")

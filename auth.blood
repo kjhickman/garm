@@ -10,7 +10,6 @@ priv const SPARE_SECONDS: u64 = 300
 @derive(std.Json)
 priv struct SavedToken {
     token: str
-    expires_at: u64
     key_sha256: str
 }
 
@@ -76,10 +75,10 @@ priv fn new_token(key: Key) -> std.Redacted<str> needs { Garmin } fails { Failur
         max_seconds: 30
     }]))?
     let token = std.text.from_utf8_lossy(accept(move response, TOKEN_PATH, key.secret, key.source)?).trim()
-    let .Some(expires_at) = expiry(token) else {
+    if expiry(token) is .None {
         fail Failure { message: "Garmin's answer to the API key wasn't a token" }
     }
-    save_token(SavedToken { token: token.clone(), expires_at, key_sha256: fingerprint(key.secret) })
+    save_token(SavedToken { token: token.clone(), key_sha256: fingerprint(key.secret) })
     std.Redacted.new(token)
 }
 
@@ -141,7 +140,7 @@ priv fn saved_token(key: std.Redacted<str>) -> Option<std.Redacted<str>> needs {
         std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => return .None
     }
     let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
-    if saved.key_sha256 != fingerprint(key) || saved.expires_at <= now + SPARE_SECONDS || expiry(saved.token) is .None {
+    if saved.key_sha256 != fingerprint(key) || (expiry(saved.token) ?? 0) <= now + SPARE_SECONDS {
         return .None
     }
     .Some(std.Redacted.new(saved.token))

@@ -59,7 +59,7 @@ priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
         let cmd = cli.sub(mut s, cli.ROOT_CMD, row.name.clone(), row.help.clone())
         match row.params {
             .Fixed => {}
-            .Day | .DayAndToday => option(mut s, cmd, "date", "DATE", help: "The day to read (default: today)", section: DATES.clone())
+            .Day => option(mut s, cmd, "date", "DATE", help: "The day to read (default: today)", section: DATES.clone())
             .Range => span_options(mut s, cmd, "First day (default: 6 days before the last)", "Last day (default: today)")
             .Activity => operand(mut s, cmd, "id", "ID", "The activity's number, from `activities`")
             .Search => search_options(mut s, cmd)
@@ -67,26 +67,20 @@ priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
         }
         if row.reply is .Zip {
             let _ = cli.arg(mut s, cmd, "output", .Maybe, cli.Attrs {
-                role: .Option { short: "o", long: "output", value_name: "FILE" }
+                role: .Option { short: "o", value_name: "FILE" }
                 help: "Where to save it (default: activity-ID.zip)"
             })
-            let _ = cli.arg(mut s, cmd, "force", .Flag, cli.Attrs {
-                role: .Flag { long: "force" }
-                help: "Replace the file if it exists"
-            })
+            let _ = cli.arg(mut s, cmd, "force", .Flag, cli.Attrs { help: "Replace the file if it exists" })
         }
         if row.table is .Some(_) {
-            let _ = cli.arg(mut s, cmd, "table", .Flag, cli.Attrs {
-                role: .Flag { long: "table" }
-                help: "Print a table instead of JSON"
-            })
+            let _ = cli.arg(mut s, cmd, "table", .Flag, cli.Attrs { help: "Print a table instead of JSON" })
         }
     }
     s
 }
 
 priv fn option(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, move attrs: cli.Attrs) {
-    attrs.role = .Option { long: name.clone(), value_name: value.clone() }
+    attrs.role = .Option { value_name: value.clone() }
     let _ = cli.arg(mut s, cmd, name.clone(), .Maybe, attrs)
 }
 
@@ -110,7 +104,7 @@ priv fn operand(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: st
 priv fn query(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> Query fails { cli.Usage } {
     match row.params {
         .Fixed => .Path(row.path.clone())
-        .Day | .DayAndToday => {
+        .Day => {
             let date = day(m, cmd, "date", today)? ?? today
             .Path(row.path.replace("{date}", "$date").replace("{today}", "$today"))
         }
@@ -148,7 +142,7 @@ priv fn query(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Dat
 /// visible ASCII or that would need quoting.
 priv fn is_path(path: str) -> bool {
     path.starts_with("/") && !path.starts_with("//")
-        && std.bytes.of_str(path).all({ b => b > ' ' && b < 127 && b != '"' && b != '\\' })
+        && is_visible_ascii(path) && !path.contains("\"") && !path.contains("\\")
 }
 
 priv fn output(row: Endpoint, m: cli.Matches, cmd: cli.CmdId) -> Output fails { cli.Usage } {

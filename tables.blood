@@ -171,10 +171,8 @@ priv fn measured(value: std.json.Value) -> Option<f64> {
 
 /// `seconds` to the nearest minute, such as `7h 32m` or `55m`.
 priv fn duration(seconds: f64) -> str {
-    let minutes = std.f64.round(seconds / 60.0)
-    let hours = std.f64.floor(minutes / 60.0)
-    let rest = "${std.text.fmt_f64_fixed(minutes - hours * 60.0, 0)}m"
-    if hours > 0.0 { "${std.text.fmt_f64_fixed(hours, 0)}h $rest" } else { rest }
+    let minutes = std.f64.round(seconds / 60.0).to_u64()
+    if minutes < 60 { "${minutes}m" } else { "${minutes / 60}h ${minutes % 60}m" }
 }
 
 /// `text` with every control character replaced, so it can't move the cursor, start a new line

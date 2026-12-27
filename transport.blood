@@ -6,15 +6,9 @@ pub struct Failure {
     pub message: str
 }
 
-@derive(Copy)
-pub enum Method {
-    Get
-    Post
-}
-
 /// One HTTPS request to Garmin. The host isn't part of it, so no caller can change it.
 pub struct Request {
-    pub method: Method
+    pub method: http.Method
     pub path: str
     pub authorization: std.Redacted<str>
     pub accept: str
@@ -108,30 +102,19 @@ priv const HOST: str = "https://personal.connectapi.garmin.com"
 /// Its own limit of 8 MiB is less than the file of a long activity.
 priv const MOST_BYTES: u64 = http.CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES
 
-/// Blood's own HTTP client, with nothing added that follows a redirect or tries again.
+/// Blood's own HTTP client, with nothing added that follows a redirect or tries again. If one of
+/// the requests can't be sent as it is, none of them are.
 pub layer Transport.Http: Transport needs { http.Client } {
     fn send_all(requests: [Request]) -> Vec<Result<Response, Failure>> {
-        let answers: Vec<Result<Response, Failure>> = []
-        let sendable: Vec<http.ClientRequest> = []
-        let places: Vec<u64> = []
-        for request in requests {
-            match try prepared(request) {
-                .Ok(asked) => {
-                    places.push(answers.len())
-                    sendable.push(asked)
-                    answers.push(.Err(Failure { message: "no answer from Garmin" }))
-                }
-                .Err(refusal) => answers.push(.Err(refusal))
-            }
+        let sendable = try { [prepared(request)? for request in requests] } catch {
+            Failure { message } => return [.Err(Failure { message: message.clone() }) for _ in requests]
         }
-        let next: u64 = 0
+        let answers: Vec<Result<Response, Failure>> = []
         for outcome in move http.Client.execute_all(sendable, sendable.len()) {
-            let request = requests[places[next]]
-            answers[places[next]] = match outcome {
+            answers.push(match outcome {
                 .Ok(answer) => .Ok(Response { status: answer.status.to_u64(), body: std.bytes.Bytes.from_vec(answer.body) })
-                .Err(error) => .Err(unanswered(request, error))
-            }
-            next += 1
+                .Err(error) => .Err(unanswered(requests[answers.len()], error))
+            })
         }
         answers
     }
@@ -147,11 +130,7 @@ priv fn prepared(request: Request) -> http.ClientRequest fails { Failure } {
         fail refusal
     }
     let url = "$HOST${request.path}"
-    let bare = match request.method {
-        .Get => http.ClientRequest.get(url)
-        .Post => http.ClientRequest.post(url)
-    }
-    let limited = bare
+    let limited = http.ClientRequest.new(request.method, url)
         .with_timeout(http.ClientTimeout { connect_ms: CONNECT_SECONDS * 1000, headers_ms: 0, total_ms: request.max_seconds * 1000, idle_ms: 0 })
         .with_max_response_bytes(MOST_BYTES)
     try {

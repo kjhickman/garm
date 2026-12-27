@@ -5,10 +5,8 @@ namespace garm
 @derive(Copy)
 pub enum Params {
     Fixed
-    /// `{date}`.
-    Day
     /// `{date}`, and `{today}` for endpoints that also want the current date.
-    DayAndToday
+    Day
     /// `{from}` and `{to}`, both included.
     Range
     /// `{id}`, an activity's number.
@@ -144,7 +142,7 @@ pub fn endpoints() -> Vec<Endpoint> {
         Endpoint { name: "effective-weight-goals", help: "Weight goals in effect", params: .Range, path: "/goal-service/goal/user/effective/weightgoal/{from}/{to}" },
 
         Endpoint { name: "menstrual-cycle-summary", help: "Menstrual cycle summary for a day", params: .Day, path: "/periodichealth-service/menstrualcycle/summary/{date}" },
-        Endpoint { name: "menstrual-cycle-day-view", help: "Menstrual cycle day view", params: .DayAndToday, path: "/periodichealth-service/menstrualcycle/dayview/{date}?todayDate={today}" },
+        Endpoint { name: "menstrual-cycle-day-view", help: "Menstrual cycle day view", params: .Day, path: "/periodichealth-service/menstrualcycle/dayview/{date}?todayDate={today}" },
 
         Endpoint { name: "profile-settings", help: "Your profile settings", params: .Fixed, path: PROFILE_SETTINGS.clone() },
 

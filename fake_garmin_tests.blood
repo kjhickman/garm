@@ -82,11 +82,7 @@ pub layer Transport.Scripted: Transport, Script {
 
 /// Notes `request` and answers it from the script.
 priv fn answer_to(mut s: Exchanges, request: Request) -> Response fails { Failure } {
-    let method = match request.method {
-        .Get => "GET"
-        .Post => "POST"
-    }
-    s.sent.push("$method ${request.path} ${request.authorization.expose()}")
+    s.sent.push("${http.method_name(request.method)} ${request.path} ${request.authorization.expose()}")
     // The real endpoint answers 406 unless this type is on offer.
     if request.path.starts_with("/download-service/") && !request.accept.contains("application/x-zip-compressed") {
         return Response { status: 406, body: std.bytes.Bytes.new() }

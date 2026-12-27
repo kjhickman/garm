@@ -63,12 +63,11 @@ test "requests sent together each get their own answer, in their order" {
         http.ClientStubCtrl.on_get("/a", 200, "first")
         http.ClientStubCtrl.on_error(.Get, .Exact { path: "/b" }, .Timeout { phase: .Total })
         http.ClientStubCtrl.on_get("/d", 404, "last")
-        let answers = Transport.send_all([request("/a", CREDENTIAL), request("/b", CREDENTIAL), request("/c\n", CREDENTIAL), request("/d", CREDENTIAL)])
-        assert answers.len() == 4
+        let answers = Transport.send_all([request("/a", CREDENTIAL), request("/b", CREDENTIAL), request("/d", CREDENTIAL)])
+        assert answers.len() == 3
         assert answers[0] is .Ok(first) && first.status == 200 && first.body.view_of() == b"first"
         assert answers[1] is .Err(silence) && silence.message.contains("within 30 seconds")
-        assert answers[2] is .Err(refusal) && refusal.message.contains("control character")
-        assert answers[3] is .Ok(last) && last.status == 404 && last.body.view_of() == b"last"
+        assert answers[2] is .Ok(last) && last.status == 404 && last.body.view_of() == b"last"
 
         let asked = [sent.url.clone() for sent in http.ClientStubCtrl.requests()]
         assert asked == ["https://personal.connectapi.garmin.com/a", "https://personal.connectapi.garmin.com/b", "https://personal.connectapi.garmin.com/d"]

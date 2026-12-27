@@ -63,11 +63,7 @@ pub fn search_options(mut s: cli.Spec, cmd: cli.CmdId) {
     }
 
     option(mut s, cmd, "sort", "ORDER", help: "Newest, farthest or longest first", section: ORDER.clone(), choices: sort_names())
-    let _ = cli.arg(mut s, cmd, "reverse", .Flag, cli.Attrs {
-        role: .Flag { long: "reverse" }
-        help: "Oldest or shortest first"
-        section: ORDER
-    })
+    let _ = cli.arg(mut s, cmd, "reverse", .Flag, cli.Attrs { help: "Oldest or shortest first", section: ORDER })
     option(mut s, cmd, "limit", "N", help: "How many to return (default: 20)", section: ORDER.clone())
     option(mut s, cmd, "start", "N", help: "How many to skip (default: 0)", section: ORDER.clone())
 }
