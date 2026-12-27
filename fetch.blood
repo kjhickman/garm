@@ -1,6 +1,35 @@
 /// Garmin's whole answer to a query, however many requests that takes.
 namespace garm
 
+/// The days a range command reads.
+pub struct Days {
+    /// The path that asks for them, with `{from}` and `{to}` still to fill.
+    pub template: str
+    pub first: std.time.Date
+    pub count: u64
+}
+
+/// The path for only `count` of `days`, after the first `skip`.
+pub fn Days.path_of(days: Days, skip: u64, count: u64) -> str {
+    let from = std.time.add_days(days.first, skip.to_i64())
+    let to = std.time.add_days(from, count.to_i64() - 1)
+    days.template.replace("{from}", "$from").replace("{to}", "$to")
+}
+
+/// What to GET.
+pub enum Query {
+    Path(str)
+    Range(Days)
+}
+
+/// The path that asks for all of `query` at once.
+pub fn Query.path(query: Query) -> str {
+    match query {
+        .Path(path) => path.clone()
+        .Range(days) => days.path_of(0, days.count)
+    }
+}
+
 /// The body of Garmin's answer to `query`.
 pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     match query {

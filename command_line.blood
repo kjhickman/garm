@@ -1,0 +1,201 @@
+/// The command line: the options each command takes, and what they ask for.
+namespace garm
+
+/// Where an answer goes.
+pub enum Output {
+    Print
+    PrintTable(Table)
+    Save { file: str, overwrite: bool }
+}
+
+/// A command line, understood.
+pub enum Command {
+    LogIn
+    LogOut
+    Status
+    Today(std.time.Date)
+    Read(Job)
+}
+
+/// What to GET and what to do with the answer.
+pub struct Job {
+    pub query: Query
+    pub output: Output
+}
+
+/// Reads `args`, filling in dates left out from `today`. No `args` at all asks for the help.
+pub fn parse(args: Vec<str>, today: std.time.Date) -> Command fails { cli.Usage } {
+    let rows = endpoints()
+    let m = try { cli.matches(spec(rows), if args.is_empty() { ["--help"] } else { args.clone() })? } catch {
+        // The usual message would repeat the argument, and here that's probably the key.
+        cli.Usage { kind, .. } if kind is .Error(.UnexpectedArgument { .. }) && args[0] == "login" => {
+            fail cli.refuse("garm: `garm login` doesn't take the key as an argument, because your shell would keep it in its history. Run `garm login` alone, then paste the key")
+        }
+        _ => ?
+    }
+    let cmd = cli.chosen(m, cli.ROOT_CMD)
+    match m.spec.command_name(cmd) {
+        "login" => .LogIn
+        "logout" => .LogOut
+        "status" => .Status
+        "today" => .Today(day(m, cmd, "date", today)? ?? today)
+        name => {
+            let .Some(i) = rows.find_index({ row => row.name == name }) else {
+                fail cli.refuse("garm: no command given")
+            }
+            .Read(Job { query: query(rows[i], m, cmd, today)?, output: output(rows[i], m, cmd)? })
+        }
+    }
+}
+
+priv fn spec(rows: Vec<Endpoint>) -> cli.Spec {
+    let s = cli.with_version(cli.root("garm", "Reads your own data from Garmin's Personal API, as one screen about your day or as JSON for scripts."), VERSION)
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "login", "Save your API key, typed at a prompt or piped in")
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "logout", "Delete the saved key and token")
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "status", "Check that Garmin accepts your key, and show where the key is")
+    let today = cli.sub(mut s, cli.ROOT_CMD, "today", "Your day on one screen, from sleep to activities")
+    option(mut s, today, "date", "DATE", help: "The day to show (default: today)", section: DATES.clone())
+    for row in rows {
+        let cmd = cli.sub(mut s, cli.ROOT_CMD, row.name.clone(), row.help.clone())
+        match row.params {
+            .Fixed => {}
+            .Day | .DayAndToday => option(mut s, cmd, "date", "DATE", help: "The day to read (default: today)", section: DATES.clone())
+            .Range => span_options(mut s, cmd, "First day (default: 6 days before the last)", "Last day (default: today)")
+            .Activity => operand(mut s, cmd, "id", "ID", "The activity's number, from `activities`")
+            .Search => search_options(mut s, cmd)
+            .Path => operand(mut s, cmd, "path", "PATH", "Path and query, starting with one `/`")
+        }
+        if row.reply is .Zip {
+            let _ = cli.arg(mut s, cmd, "output", .Maybe, cli.Attrs {
+                role: .Option { short: "o", long: "output", value_name: "FILE" }
+                help: "Where to save it (default: activity-ID.zip)"
+            })
+            let _ = cli.arg(mut s, cmd, "force", .Flag, cli.Attrs {
+                role: .Flag { long: "force" }
+                help: "Replace the file if it exists"
+            })
+        }
+        if row.table is .Some(_) {
+            let _ = cli.arg(mut s, cmd, "table", .Flag, cli.Attrs {
+                role: .Flag { long: "table" }
+                help: "Print a table instead of JSON"
+            })
+        }
+    }
+    s
+}
+
+priv fn option(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, move attrs: cli.Attrs) {
+    attrs.role = .Option { long: name.clone(), value_name: value.clone() }
+    let _ = cli.arg(mut s, cmd, name.clone(), .Maybe, attrs)
+}
+
+/// The heading over every option that `day` reads.
+priv const DATES: str = "Dates, as YYYY-MM-DD, today or yesterday"
+
+/// `--from` and `--to`, or `--date` for a single day.
+priv fn span_options(mut s: cli.Spec, cmd: cli.CmdId, from_help: str, to_help: str) {
+    option(mut s, cmd, "from", "DATE", help: from_help.clone(), section: DATES.clone())
+    option(mut s, cmd, "to", "DATE", help: to_help.clone(), section: DATES.clone())
+    option(mut s, cmd, "date", "DATE", help: "Only this day, instead of --from and --to", section: DATES.clone(), opts: cli.ArgOptions { conflicts: ["from", "to"] })
+}
+
+priv fn operand(mut s: cli.Spec, cmd: cli.CmdId, name: str, value: str, help: str) {
+    let _ = cli.arg(mut s, cmd, name.clone(), .One, cli.Attrs {
+        role: .Positional { value_name: value.clone() }
+        help: help.clone()
+    })
+}
+
+priv fn query(row: Endpoint, m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> Query fails { cli.Usage } {
+    match row.params {
+        .Fixed => .Path(row.path.clone())
+        .Day | .DayAndToday => {
+            let date = day(m, cmd, "date", today)? ?? today
+            .Path(row.path.replace("{date}", "$date").replace("{today}", "$today"))
+        }
+        .Range => {
+            let (first, last) = span(m, cmd, today)?
+            let to = last ?? today
+            let from = first ?? std.time.add_days(to, -6)
+            in_order(m, cmd, from, to)?
+            let count = (std.time.days_from_civil(to) - std.time.days_from_civil(from)).to_u64() + 1
+            .Range(Days { template: row.path.clone(), first: from, count })
+        }
+        .Activity => {
+            let id = number(m, cmd, "id")? ?? 0
+            if id == 0 {
+                fail cli.invalid(m, cmd, "id", "0", "a positive number", "")
+            }
+            .Path(row.path.replace("{id}", "$id"))
+        }
+        .Search => {
+            let start = number(m, cmd, "start")? ?? 0
+            let limit = number(m, cmd, "limit")? ?? 20
+            .Path(row.path.replace("{start}", "$start").replace("{limit}", "$limit").replace("{filters}", search_filters(m, cmd, today)?))
+        }
+        .Path => {
+            let path = text(m, cmd, "path") ?? ""
+            if !is_path(path) {
+                fail cli.invalid(m, cmd, "path", path, "a path starting with one `/`, percent-encoded, without spaces, quotes or backslashes", "")
+            }
+            .Path(row.path.replace("{path}", path))
+        }
+    }
+}
+
+/// Whether `path` can follow the host as it is: `//host` can't, nor can anything that isn't
+/// visible ASCII or that would need quoting.
+priv fn is_path(path: str) -> bool {
+    path.starts_with("/") && !path.starts_with("//")
+        && std.bytes.of_str(path).all({ b => b > ' ' && b < 127 && b != '"' && b != '\\' })
+}
+
+priv fn output(row: Endpoint, m: cli.Matches, cmd: cli.CmdId) -> Output fails { cli.Usage } {
+    if row.table is .Some(table) && cli.count_hits(m, cmd, "table") > 0 {
+        return .PrintTable(table.clone())
+    }
+    match row.reply {
+        .Json => .Print
+        .Zip => .Save {
+            file: text(m, cmd, "output") ?? "activity-${number(m, cmd, "id")? ?? 0}.zip"
+            overwrite: cli.count_hits(m, cmd, "force") > 0
+        }
+    }
+}
+
+priv fn text(m: cli.Matches, cmd: cli.CmdId, field: str) -> Option<str> {
+    cli.texts(m, cmd, field).get_cloned(0)
+}
+
+priv fn day(m: cli.Matches, cmd: cli.CmdId, field: str, today: std.time.Date) -> Option<std.time.Date> fails { cli.Usage } {
+    let .Some(given) = text(m, cmd, field) else { return .None }
+    match given {
+        "today" => .Some(today)
+        "yesterday" => .Some(std.time.add_days(today, -1))
+        _ => try { .Some(std.time.parse_date(given)?) } catch {
+            std.Malformed { .. } => fail cli.invalid(m, cmd, field, given, "a date as YYYY-MM-DD, today or yesterday", "")
+        }
+    }
+}
+
+/// The first and last day asked for, where given. `--date` is both.
+priv fn span(m: cli.Matches, cmd: cli.CmdId, today: std.time.Date) -> (Option<std.time.Date>, Option<std.time.Date>) fails { cli.Usage } {
+    if day(m, cmd, "date", today)? is .Some(only) {
+        return (.Some(only), .Some(only))
+    }
+    (day(m, cmd, "from", today)?, day(m, cmd, "to", today)?)
+}
+
+priv fn number(m: cli.Matches, cmd: cli.CmdId, field: str) -> Option<u64> fails { cli.Usage } {
+    let .Some(given) = text(m, cmd, field) else { return .None }
+    try { .Some(std.num.parse_u64(given)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail cli.invalid(m, cmd, field, given, "a whole number", "")
+    }
+}
+
+priv fn in_order(m: cli.Matches, cmd: cli.CmdId, from: std.time.Date, to: std.time.Date) fails { cli.Usage } {
+    if std.time.days_from_civil(from) > std.time.days_from_civil(to) {
+        fail cli.invalid(m, cmd, "from", "$from", "a day no later than $to", "")
+    }
+}

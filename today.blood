@@ -109,6 +109,12 @@ priv fn rows_of(endpoint: Endpoint, path: str, body: [u8]) -> Vec<std.json.Value
     }
 }
 
+/// The path that asks for `date` alone. For activities, that's up to 100 of them.
+priv fn Endpoint.path_on(endpoint: Endpoint, date: std.time.Date) -> str {
+    let filled = endpoint.path.replace("{date}", "$date").replace("{from}", "$date").replace("{to}", "$date")
+    filled.replace("{start}", "0").replace("{limit}", "100").replace("{filters}", date_filters(.Some(date), .Some(date)))
+}
+
 priv fn words_for(part: Part, row: std.json.Value, units: Units) -> Option<str> {
     let words = "${part.before}${cell(row, part.field, part.kind, units)?}"
     if part.of is .Some(field) && cell(row, field, part.kind, units) is .Some(total) {
