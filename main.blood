@@ -42,7 +42,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Garmin, std.sys.Tty } {
 
 priv fn print(job: Job) needs { Garmin } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
-    let body = fetch(mut session, job.query, .Json)?
+    let body = fetch(mut session, job.query, .None, .Json)?.body
     if !body.is_empty() {
         body.push_byte('\n')
         std.sys.Stdio.write_out(body)?
@@ -53,7 +53,8 @@ priv const NO_ROWS: str = "garm: Garmin has nothing to show for this"
 
 priv fn print_table(job: Job, table: Table) needs { Garmin } fails { Failure, std.sys.IoError } {
     let session = sign_in()?
-    let body = fetch(mut session, job.query, .Json)?
+    let settings: Option<str> = if has_units(table) { .Some(PROFILE_SETTINGS) } else { .None }
+    let Fetched { body, beside } = fetch(mut session, job.query, settings, .Json)?
     if body.is_empty() {
         return std.sys.Stdio.eprintln(NO_ROWS)
     }
@@ -63,10 +64,9 @@ priv fn print_table(job: Job, table: Table) needs { Garmin } fails { Failure, st
     if rows.is_empty() {
         return std.sys.Stdio.eprintln(NO_ROWS)
     }
-    let units: Units = if has_units(table) {
-        units_from(fetch(mut session, .Path(PROFILE_SETTINGS.clone()), .Json)?)?
-    } else {
-        .Metric
+    let units: Units = match beside {
+        .Some(settings) => units_from(settings?)?
+        .None => .Metric
     }
     std.sys.Stdio.write_out(render(table, rows, units))?
 }
@@ -77,7 +77,7 @@ priv fn save(job: Job, file: str, overwrite: bool) needs { Garmin } fails { Fail
         fail taken
     }
     let session = sign_in()?
-    let body = fetch(mut session, job.query, .Zip)?
+    let body = fetch(mut session, job.query, .None, .Zip)?.body
     if body.is_empty() {
         fail Failure { message: "Garmin sent an empty file for ${job.query.path()}" }
     }

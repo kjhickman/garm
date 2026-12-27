@@ -32,15 +32,34 @@ pub fn Query.path(query: Query) -> str {
     }
 }
 
-/// The body of Garmin's answer to `query`.
-pub fn fetch(mut session: Session, query: Query, reply: Reply) -> std.bytes.Bytes needs { Garmin } fails { Failure } {
+pub struct Fetched {
+    /// Garmin's whole answer to the query.
+    pub body: std.bytes.Bytes
+    /// Garmin's answer to the path asked for beside the query, if there was one. It can fail while
+    /// the query doesn't, because not every answer to a query needs it.
+    pub beside: Option<Result<std.bytes.Bytes, Failure>>
+}
+
+/// Garmin's answer to `query`, and to `beside`, one more path to GET. That goes out with the first
+/// request of the query, so it adds no round trip.
+pub fn fetch(mut session: Session, query: Query, beside: Option<str>, reply: Reply) -> Fetched needs { Garmin } fails { Failure } {
     match query {
         .Path(path) => {
-            let response = only(session.get_all([path.clone()], reply))?
-            accept(move response, path, session.token, session.key.source)?
+            let (answers, extra) = ask_beside(mut session, [path.clone()], beside, reply)
+            Fetched { body: accept(only(move answers)?, path, session.token, session.key.source)?, beside: extra }
         }
-        .Range(days) => fetch_days(mut session, days, reply)?
+        .Range(days) => fetch_days(mut session, days, beside, reply)?
     }
+}
+
+/// Garmin's answers to `paths`, and to `beside`, all asked for together.
+priv fn ask_beside(mut session: Session, paths: [str], beside: Option<str>, reply: Reply) -> (Vec<Result<Response, Failure>>, Option<Result<std.bytes.Bytes, Failure>>) needs { Garmin } {
+    let .Some(path) = beside else { return (session.get_all(paths, reply), .None) }
+    let all = [each.clone() for each in paths]
+    all.push(path.clone())
+    let answers = session.get_all(all, reply)
+    let .Some(last) = answers.try_pop() else { return (answers, .None) }
+    (answers, .Some(try { accept(last?, path, session.token, session.key.source)? }))
 }
 
 /// The bodies of Garmin's answers to `paths`, asked for together. If any of them failed, this
@@ -66,11 +85,13 @@ priv const PIECES_TOGETHER: u64 = 8
 /// is asked for alone, because more requests of it would all be refused. After that the pieces go
 /// `PIECES_TOGETHER` at a time and not all at once, so that a long range can wait out a rate limit
 /// in each group, and a failure ends the run within one.
-priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.Bytes needs { Garmin } fails { Failure } {
+priv fn fetch_days(mut session: Session, days: Days, beside: Option<str>, reply: Reply) -> Fetched needs { Garmin } fails { Failure } {
     let joined = std.bytes.Bytes.from_vec(b"[")
     let size = days.most ?? days.count
     let agreed = days.most.is_some()
     let done: u64 = 0
+    let unsent = beside.clone()
+    let extra: Option<Result<std.bytes.Bytes, Failure>> = .None
     while done < days.count {
         let lengths: Vec<u64> = []
         let paths: Vec<str> = []
@@ -80,8 +101,12 @@ priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.
             paths.push(days.path_of(planned, lengths[lengths.len() - 1]))
             planned += lengths[lengths.len() - 1]
         }
+        let (answers, answered) = ask_beside(mut session, paths, std.mem.take(mut unsent), reply)
+        if answered is .Some(_) {
+            extra = answered
+        }
         let next: u64 = 0
-        for answer in move session.get_all(paths, reply) {
+        for answer in move answers {
             let response = answer?
             let length = lengths[next]
             if response.status == 400 && length > 1 {
@@ -91,7 +116,7 @@ priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.
             }
             let body = accept(move response, paths[next], session.token, session.key.source)?
             if length == days.count {
-                return body
+                return Fetched { body, beside: extra }
             }
             if !push_items(mut joined, body) {
                 fail Failure { message: "Garmin won't send ${days.count} days at once, and its answers for fewer days can't be joined. Ask for at most ${counted(length, "day")}" }
@@ -106,7 +131,7 @@ priv fn fetch_days(mut session: Session, days: Days, reply: Reply) -> std.bytes.
         }
     }
     joined.push_byte(']')
-    joined
+    Fetched { body: joined, beside: extra }
 }
 
 /// Adds the items of `body` to the unfinished list `joined`, each in the text Garmin sent. Answers

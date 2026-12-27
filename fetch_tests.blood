@@ -161,13 +161,15 @@ test "when a piece fails, nothing is printed and nothing more is asked" {
     for status in [302u64, 401, 403, 404, 500, 503] {
         for table in [false, true] {
             let args = steps("2026-03-01", "2026-03-04")
+            let answers: Vec<(u64, str)> = [(400, "{}"), (200, "[{\"totalSteps\":1}]"), (status, "why it failed")]
             if table {
                 args.push("--table")
+                answers.insert(1, (200, METRIC.clone()))?
             }
-            let ran = ran_against(args, [(400, "{}"), (200, "[{\"totalSteps\":1}]"), (status, "why it failed")], .None)?
+            let ran = ran_against(args, answers, .None)?
             assert ran.code == 1 && ran.out == ""
             assert ran.err.contains("$status") && ran.err.contains("why it failed")
-            assert ran.sent.len() == 3
+            assert ran.sent.len() == answers.len()
         }
     }
 }
@@ -189,7 +191,7 @@ test "pieces with nothing in them add nothing" {
     assert none.code == 0 && none.out == "[]\n"
 
     args.push("--table")
-    let table = ran_against(args, [(400, "{}"), (204, ""), (200, "[]")], .None)?
+    let table = ran_against(args, [(400, "{}"), (200, METRIC.clone()), (204, ""), (200, "[]")], .None)?
     assert table.code == 0 && table.out == "" && table.err.contains("nothing to show")
 }
 
@@ -207,9 +209,38 @@ test "a table is the same from one answer or several" {
     args.push("--table")
     let (first, second) = ("{\"calendarDate\":\"2026-03-01\",\"totalSteps\":7}", "{\"calendarDate\":\"2026-03-02\",\"totalSteps\":12345}")
     let whole = ran_against(args, [(200, "[$first,$second]"), (200, METRIC.clone())], .None)?
-    let split = ran_against(args, [(400, "{}"), (200, "[$first]"), (200, "[$second]"), (200, METRIC.clone())], .None)?
+    let split = ran_against(args, [(400, "{}"), (200, METRIC.clone()), (200, "[$first]"), (200, "[$second]")], .None)?
     assert split.code == 0 && split.out == whole.out
     assert split.out.lines().len() == 3
+}
+
+test "a table's units are asked for with its first days" {
+    // The first group of each run is the exchange of the key.
+    let cases: Vec<(str, Vec<u64>)> = [("2026-03-07", [1, 2]), ("2027-02-28", [1, 9, 6])]
+    for (to, groups) in cases {
+        provide { NewUser } {
+            std.sys.Env.Test.set("HOME", "/home/me")
+            std.sys.Env.Test.set(KEY_NAME, KEY)
+            Script.answer(200, token(2_000_000_000))
+            Script.answer_ranges(28)
+            Script.answer_path(PROFILE_SETTINGS, 200, METRIC)
+            let args = steps("2026-03-01", to)
+            args.push("--table")
+            assert run(args) == 0
+            assert Script.groups() == groups
+            assert std.sys.Stdio.Capture.stdout_text()?.contains("Distance (km)")
+        }
+    }
+}
+
+test "a table can't do without its units, unless it has no rows" {
+    let args = steps("2026-03-01", "2026-03-02")
+    args.push("--table")
+    let rows = ran_against(args, [(200, "[{\"totalSteps\":1}]"), (500, "no settings")], .None)?
+    assert rows.code == 1 && rows.out == "" && rows.err.contains("no settings")
+
+    let nothing = ran_against(args, [(200, "[]"), (500, "no settings")], .None)?
+    assert nothing.code == 0 && nothing.out == "" && !nothing.err.contains("no settings")
 }
 
 test "one note says how many requests a long range takes" {

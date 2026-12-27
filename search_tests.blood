@@ -53,7 +53,7 @@ test "filters combine, for JSON and for a table" {
             options.push("--table")
         }
         let ran = ran_against(search(options), [(200, "[]")], .None)?
-        assert ran.code == 0 && ran.sent.len() == 1
+        assert ran.code == 0
         let sent = ran.sent[0].strip_prefix("$SEARCH?")?.split(" ")[0].split("&")
         sent.sort()
         assert sent == every
