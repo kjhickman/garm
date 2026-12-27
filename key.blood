@@ -1,4 +1,4 @@
-/// The API key: how it's given, kept between runs and found again.
+/// The API key: where it's kept between runs, and how it's found again.
 namespace garm
 
 pub const KEY_NAME: str = "GARMIN_API_KEY"
@@ -28,75 +28,6 @@ pub fn find_key() -> Key needs { std.sys.Env, std.sys.Fs } fails { Failure, std.
     Key { secret, source: .Login }
 }
 
-/// Saves the key typed or piped in, once Garmin has traded it for a token. A key Garmin refuses
-/// changes nothing.
-pub fn log_in() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } fails { Failure, std.sys.IoError } {
-    let .Some(path) = key_path() else {
-        fail Failure { message: "no HOME or XDG_CONFIG_HOME, so there's nowhere to save a key" }
-    }
-    let key = Key { secret: given_key()?, source: .Login }
-    let _ = new_token(key)?
-    try {
-        make_private_dir(std.path.parent(path) ?? ".")?
-        publish(path, std.bytes.of_str("${key.secret.expose()}\n"), 0o600, true)?
-    } catch {
-        std.sys.IoError { kind, path: at } => fail Failure { message: "the key wasn't saved: $at: ${kind.message()}" }
-    }
-    std.sys.Stdio.eprintln("garm: logged in. The key is saved in $path")
-    note_override()
-}
-
-/// Deletes the saved key and token, if they're there.
-pub fn log_out() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
-    let deleted = false
-    let left: Vec<str> = []
-    for kept in [key_path(), cache_path()] {
-        let .Some(path) = kept else { continue }
-        try {
-            std.sys.Fs.remove(path)?
-            deleted = true
-        } catch {
-            std.sys.IoError { kind, .. } => if !(kind is .NotFound) {
-                left.push("can't delete $path: ${kind.message()}")
-            }
-        }
-    }
-    if !left.is_empty() {
-        fail Failure { message: std.text.join(left, "\ngarm: ") }
-    }
-    std.sys.Stdio.eprintln(if deleted {
-        "garm: logged out. The key still works at Garmin until you delete it at $KEY_PAGE"
-    } else {
-        "garm: you weren't logged in, so there was nothing to delete"
-    })
-    note_override()
-}
-
-/// Prints where the key is, once Garmin has traded it for a token. That's done even when there's a
-/// saved token, because a token that works doesn't show that the key still does.
-pub fn show_status() needs { Transport, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError } {
-    let key = find_key()?
-    let _ = new_token(key)?
-    let path = key_path() ?? ""
-    let status = match key.source {
-        .Login => "Logged in. Garmin accepts the key in $path"
-        .Environment => {
-            // A key file that can't be used overrides nothing, and isn't needed here.
-            let overrides = try { saved_key()? is .Some(_) } catch {
-                Failure { .. } | std.sys.IoError { .. } => false
-            }
-            "Garmin accepts the key in $KEY_NAME${if overrides { ", which overrides the one in $path" } else { "" }}"
-        }
-    }
-    std.sys.Stdio.write_out("$status\n")?
-}
-
-priv fn note_override() needs { std.sys.Env, std.sys.Stdio } {
-    if std.sys.Env.var_non_empty(KEY_NAME) is .Some(_) {
-        std.sys.Stdio.eprintln("garm: $KEY_NAME is set, and it overrides any saved key")
-    }
-}
-
 /// The key file. Garmin's own Python client keeps its key in the same place, so the two share it.
 priv fn key_path() -> Option<str> needs { std.sys.Env } {
     .Some(std.path.join(std.sys.config_dir()?, "garmin/connect-personal-api-key"))
@@ -110,29 +41,6 @@ priv fn saved_key() -> Option<std.Redacted<str>> needs { std.sys.Env, std.sys.Fs
         _ => ?
     }
     key_in(bytes, "$path doesn't hold an API key. Run `garm login` to replace it")?
-}
-
-/// Far longer than any key, and short enough to read whatever is piped in by mistake.
-priv const MOST_KEY_BYTES: u64 = 4096
-
-/// The key typed at a prompt that doesn't show it, or else piped in.
-priv fn given_key() -> std.Redacted<str> needs { std.sys.Stdio, std.sys.Tty } fails { Failure, std.sys.IoError } {
-    let bytes = try {
-        if std.sys.Stdio.is_tty(0) {
-            std.sys.Stdio.eprintln("Create an API key at $KEY_PAGE")
-            std.sys.Tty.prompt_no_echo("Paste it here (it won't be shown): ", MOST_KEY_BYTES)?
-        } else {
-            std.sys.Stdio.read_all_bytes(MOST_KEY_BYTES)?
-        }
-    } catch {
-        std.sys.IoError { kind, .. } if kind is .Invalid => fail Failure { message: "that's too long to be an API key" }
-        std.sys.IoError { kind, .. } if kind is .UnexpectedEof || kind.is_interrupted() => std.bytes.Bytes.new()
-        _ => ?
-    }
-    let .Some(key) = key_in(bytes, "that isn't an API key. It has a space, a line break or another character that keys don't use")? else {
-        fail Failure { message: "no key was given, so nothing changed" }
-    }
-    key
 }
 
 /// The key in `bytes`, or `.None` if they're blank. Fails with `complaint` if they can't be a key.

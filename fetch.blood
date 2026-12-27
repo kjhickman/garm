@@ -125,8 +125,3 @@ priv fn push_items(mut joined: std.bytes.Bytes, body: [u8]) -> bool {
         std.json.Bad { .. } => false
     }
 }
-
-/// `n` of `thing`, such as `1 day` or `2 days`.
-priv fn counted(n: u64, thing: str) -> str {
-    if n == 1 { "1 $thing" } else { "$n ${thing}s" }
-}

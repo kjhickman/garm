@@ -157,11 +157,3 @@ priv fn save_token(saved: SavedToken) needs { std.sys.Env, std.sys.Fs, std.sys.S
         std.sys.IoError { kind, path: at } => std.sys.Stdio.eprintln("garm: warning: the token wasn't saved: $at: ${kind.message()}")
     }
 }
-
-priv fn make_private_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(dir)? {
-        return
-    }
-    std.sys.Fs.make_dir_all(std.path.parent(dir) ?? ".")?
-    std.sys.Fs.create_dir_mode(dir, 0o700)?
-}

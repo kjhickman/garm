@@ -97,6 +97,11 @@ pub fn seconds_to_wait(body: [u8]) -> Option<u64> {
     .Some(std.num.max(std.f64.ceil(seconds).to_u64(), 1))
 }
 
+/// `n` of `thing`, such as `1 day` or `2 days`.
+priv fn counted(n: u64, thing: str) -> str {
+    if n == 1 { "1 $thing" } else { "$n ${thing}s" }
+}
+
 priv const HOST: str = "https://personal.connectapi.garmin.com"
 
 /// The most bytes of one answer that are read, which is as many as Blood's client holds at once.
