@@ -20,6 +20,26 @@ Start                      ID  Type     Distance (mi)  Time  Avg HR  Name
 
 ## Install
 
+On a Mac with Apple silicon and macOS 15 or later:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/kjhickman/garm/releases/download/v0.1.0/garm-0.1.0-macos-arm64.tar.gz | tar -xz -C ~/.local/bin
+```
+
+On x86-64 Linux with glibc 2.34 or later:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/kjhickman/garm/releases/download/v0.1.0/garm-0.1.0-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin
+```
+
+If your shell can't find `garm`, add `~/.local/bin` to your `PATH`.
+
+If you download the Mac build with a browser instead, macOS blocks it. To unblock it, run `xattr -d com.apple.quarantine garm`.
+
+### Build from source
+
 You need Blood 0.0.24 and Clang 16 or later. Build the binary, then copy it to a directory on your `PATH`:
 
 ```sh
